@@ -30,7 +30,7 @@ specta = { version = "2.0.0-rc.28", features = ["derive"], optional = true }
 
 [dev-dependencies]
 specta-serde = "0.0.15"
-specta-typescript = "0.0.15"
+specta-typescript = "0.0.16"
 tempfile = "3"
 tokio = { workspace = true, features = ["test-util"] }
 
