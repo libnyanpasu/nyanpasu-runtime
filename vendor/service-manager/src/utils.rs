@@ -77,14 +77,18 @@ pub fn wrap_output(output: Output) -> std::io::Result<Output> {
 #[cfg(feature = "encoding")]
 pub mod encoding {
     use encoding_rs::UTF_8;
-    #[cfg(windows)]
-    use encoding_utils::windows::current_acp_encoding_no_replacement;
-    use std::borrow::Cow;
-    use std::io::{Error, ErrorKind};
-    /// probe the encoding of a bytes slice, and decode it to a string(utf-8)
+    use std::{
+        borrow::Cow,
+        io::{Error, ErrorKind},
+    };
+
+    /// Decode the output of a console program (sc.exe, winsw, ...) to UTF-8.
+    ///
+    /// Console programs write in the console output code page, which defaults
+    /// to the OEM code page, not the ANSI one (866 vs 1251 on Russian Windows).
     pub fn decode(bytes: &[u8]) -> Result<Cow<'_, str>, Error> {
         #[cfg(windows)]
-        let encoding = current_acp_encoding_no_replacement().unwrap_or(UTF_8);
+        let encoding = console_encoding().unwrap_or(UTF_8);
         #[cfg(not(windows))]
         let encoding = &UTF_8;
 
@@ -97,5 +101,22 @@ pub mod encoding {
         } else {
             Ok(result)
         }
+    }
+
+    #[cfg(windows)]
+    fn console_encoding() -> Option<&'static encoding_rs::Encoding> {
+        #[link(name = "kernel32")]
+        extern "system" {
+            fn GetConsoleOutputCP() -> u32;
+            fn GetOEMCP() -> u32;
+        }
+
+        // GetConsoleOutputCP returns 0 when this process has no console (e.g.
+        // when running as a service); the child then uses the OEM code page.
+        let code_page = match unsafe { GetConsoleOutputCP() } {
+            0 => unsafe { GetOEMCP() },
+            code_page => code_page,
+        };
+        encoding_utils::windows::to_encoding_no_replacement(u16::try_from(code_page).ok()?)
     }
 }

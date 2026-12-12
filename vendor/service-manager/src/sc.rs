@@ -9,6 +9,8 @@ use std::{
     ffi::{OsStr, OsString},
     fmt, io,
     process::{Command, Output, Stdio},
+    thread,
+    time::{Duration, Instant},
 };
 
 #[cfg(windows)]
@@ -281,28 +283,24 @@ impl ServiceManager for ScServiceManager {
 
     fn status(&self, ctx: crate::ServiceStatusCtx) -> io::Result<crate::ServiceStatus> {
         let service_name = ctx.label.to_qualified_name();
-        let output = sc_exe("query", &service_name, [])?;
-        if !output.status.success() {
-            if matches!(output.status.code(), Some(1060)) {
+        let query = || -> io::Result<Option<u32>> {
+            let output = sc_exe("query", &service_name, [])?;
+            if !output.status.success() && matches!(output.status.code(), Some(1060)) {
                 // 1060 = The specified service does not exist as an installed service.
-                return Ok(crate::ServiceStatus::NotInstalled);
+                return Ok(None);
             }
-            return Err(io::Error::new(
-                io::ErrorKind::Other,
-                format!(
-                    "Command failed with exit code {}: {}",
-                    output.status.code().unwrap_or(-1),
-                    String::from_utf8_lossy(&output.stderr)
-                ),
-            ));
-        }
-
-        let status = if sc_query_is_running(&String::from_utf8_lossy(&output.stdout)) {
-            crate::ServiceStatus::Running
-        } else {
-            crate::ServiceStatus::Stopped(None) // TODO: more statuses?
+            // sc.exe writes its error text to stdout; wrap_output falls back to it.
+            let output = wrap_output(output)?;
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            sc_query_state(&stdout).map(Some).ok_or_else(|| {
+                io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("Unrecognized `sc query` output: {stdout}"),
+                )
+            })
         };
-        Ok(status)
+        let state = settle_state(query, PENDING_POLL_INTERVAL, PENDING_TIMEOUT)?;
+        Ok(state.map_or(crate::ServiceStatus::NotInstalled, state_to_status))
     }
 }
 
@@ -327,25 +325,99 @@ fn sc_exe<'a>(
     command.output()
 }
 
-/// Reports whether `sc query` output describes a running service.
+/// `SERVICE_STATUS.dwCurrentState` values and the names `sc query` prints
+/// next to them.
+const SC_STATES: [(u32, &str); 7] = [
+    (1, "STOPPED"),
+    (2, "START_PENDING"),
+    (3, "STOP_PENDING"),
+    (4, "RUNNING"),
+    (5, "CONTINUE_PENDING"),
+    (6, "PAUSE_PENDING"),
+    (7, "PAUSED"),
+];
+
+/// Extracts the service state code from `sc query` output.
 ///
 /// The field labels of `sc query` are localized ("STATE" is "Состояние" on
-/// Russian Windows, "ESTADO" on Spanish), so the label cannot be matched.
-/// The value is not localized: it is always "<label> : 4  RUNNING", where 4 is
-/// `SERVICE_RUNNING`. Match that value on any line.
-fn sc_query_is_running(stdout: &str) -> bool {
-    stdout.lines().any(|line| {
-        let Some((_, value)) = line.split_once(':') else {
-            return false;
-        };
-        let mut tokens = value.split_whitespace();
-        tokens.next() == Some("4") && tokens.next() == Some("RUNNING")
+/// Russian Windows, "ESTADO" on Spanish), and so may be the separator between
+/// label and value. The value is not localized: it is always the numeric state
+/// followed by its name, e.g. `4  RUNNING`. Look for that token pair on any
+/// line, independent of label and separator.
+fn sc_query_state(stdout: &str) -> Option<u32> {
+    stdout.lines().find_map(|line| {
+        let tokens: Vec<&str> = line.split_whitespace().collect();
+        tokens.windows(2).find_map(|pair| {
+            let code: u32 = pair[0].parse().ok()?;
+            SC_STATES
+                .iter()
+                .any(|&(c, name)| c == code && name == pair[1])
+                .then_some(code)
+        })
     })
+}
+
+const PENDING_POLL_INTERVAL: Duration = Duration::from_millis(250);
+const PENDING_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// `START_PENDING`, `STOP_PENDING`, `CONTINUE_PENDING` and `PAUSE_PENDING`.
+fn is_pending(state: u32) -> bool {
+    matches!(state, 2 | 3 | 5 | 6)
+}
+
+/// Queries the state until it leaves a pending state or `timeout` elapses.
+///
+/// A pending state has no faithful `ServiceStatus`: reporting
+/// `START_PENDING` as stopped makes callers run `sc start` on a starting
+/// service (error 1056), and reporting `STOP_PENDING` as stopped hides a
+/// service that is still running. Waiting for the transition to finish gives
+/// callers the state they are about to act on. `None` means not installed.
+fn settle_state(
+    mut query: impl FnMut() -> io::Result<Option<u32>>,
+    interval: Duration,
+    timeout: Duration,
+) -> io::Result<Option<u32>> {
+    let deadline = Instant::now() + timeout;
+    loop {
+        let state = query()?;
+        match state {
+            Some(state) if is_pending(state) && Instant::now() < deadline => {
+                thread::sleep(interval)
+            }
+            _ => return Ok(state),
+        }
+    }
+}
+
+/// Only `STOPPED` is reported as stopped. A service that is paused, or still
+/// pending after [`settle_state`] gave up, has a live process, so it is
+/// reported as running.
+fn state_to_status(state: u32) -> crate::ServiceStatus {
+    match state {
+        1 => crate::ServiceStatus::Stopped(None),
+        _ => crate::ServiceStatus::Running,
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::sc_query_is_running;
+    use super::{sc_query_state, settle_state, state_to_status};
+    use crate::ServiceStatus;
+    use std::{io, time::Duration};
+
+    fn settle(states: &[Option<u32>], timeout: Duration) -> (io::Result<Option<u32>>, usize) {
+        let mut calls = 0;
+        let result = settle_state(
+            || {
+                let state = states[calls.min(states.len() - 1)];
+                calls += 1;
+                Ok(state)
+            },
+            Duration::ZERO,
+            timeout,
+        );
+        (result, calls)
+    }
 
     const EN_RUNNING: &str = "\r\n\
 SERVICE_NAME: svc\r\n\
@@ -368,22 +440,100 @@ SERVICE_NAME: svc\r\n\
         Состояние          : 1  STOPPED\r\n\
         Код_выхода_Win32   : 1077  (0x435)\r\n";
 
-    const EN_START_PENDING: &str = "        STATE              : 2  START_PENDING\r\n";
+    // Hypothetical layout with a full-width colon (U+FF1A) as separator.
+    const FULLWIDTH_COLON_RUNNING: &str = "\r\n\
+SERVICE_NAME：svc\r\n\
+        種類               ： 10  WIN32_OWN_PROCESS\r\n\
+        状態               ： 4  RUNNING\r\n";
 
     #[test]
     fn running_is_detected_in_english_output() {
-        assert!(sc_query_is_running(EN_RUNNING));
+        assert_eq!(sc_query_state(EN_RUNNING), Some(4));
     }
 
     #[test]
     fn running_is_detected_in_localized_output() {
-        assert!(sc_query_is_running(RU_RUNNING));
+        assert_eq!(sc_query_state(RU_RUNNING), Some(4));
     }
 
     #[test]
-    fn other_states_are_not_running() {
-        assert!(!sc_query_is_running(RU_STOPPED));
-        assert!(!sc_query_is_running(EN_START_PENDING));
-        assert!(!sc_query_is_running(""));
+    fn state_does_not_depend_on_the_separator() {
+        assert_eq!(sc_query_state(FULLWIDTH_COLON_RUNNING), Some(4));
+    }
+
+    #[test]
+    fn stopped_is_detected() {
+        assert_eq!(sc_query_state(RU_STOPPED), Some(1));
+        assert_eq!(state_to_status(1), ServiceStatus::Stopped(None));
+    }
+
+    #[test]
+    fn every_state_is_parsed() {
+        for (code, name) in [
+            (1, "STOPPED"),
+            (2, "START_PENDING"),
+            (3, "STOP_PENDING"),
+            (4, "RUNNING"),
+            (5, "CONTINUE_PENDING"),
+            (6, "PAUSE_PENDING"),
+            (7, "PAUSED"),
+        ] {
+            let line = format!("        STATE              : {code}  {name}\r\n");
+            assert_eq!(sc_query_state(&line), Some(code), "{name}");
+        }
+    }
+
+    #[test]
+    fn pending_and_paused_states_are_not_stopped() {
+        for state in 2..=7 {
+            assert_eq!(
+                state_to_status(state),
+                ServiceStatus::Running,
+                "state {state}"
+            );
+        }
+    }
+
+    #[test]
+    fn pending_states_are_waited_out() {
+        let long = Duration::from_secs(60);
+        // START_PENDING -> RUNNING
+        let (state, calls) = settle(&[Some(2), Some(2), Some(4)], long);
+        assert_eq!((state.unwrap(), calls), (Some(4), 3));
+        // STOP_PENDING -> STOPPED
+        let (state, calls) = settle(&[Some(3), Some(1)], long);
+        assert_eq!((state.unwrap(), calls), (Some(1), 2));
+        // Settled states and "not installed" return immediately.
+        assert_eq!(settle(&[Some(7)], long).1, 1);
+        assert_eq!(settle(&[None], long).1, 1);
+    }
+
+    #[test]
+    fn pending_state_is_returned_after_timeout() {
+        let (state, _) = settle(&[Some(2)], Duration::ZERO);
+        assert_eq!(state.unwrap(), Some(2));
+    }
+
+    #[test]
+    fn query_errors_are_propagated() {
+        let result = settle_state(
+            || Err(io::Error::other("boom")),
+            Duration::ZERO,
+            Duration::from_secs(60),
+        );
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn unrelated_output_has_no_state() {
+        assert_eq!(sc_query_state(""), None);
+        assert_eq!(
+            sc_query_state("        TYPE               : 10  WIN32_OWN_PROCESS\r\n"),
+            None
+        );
+        assert_eq!(
+            sc_query_state("        STATE              : 4  STOPPED\r\n"),
+            None
+        );
     }
 }
