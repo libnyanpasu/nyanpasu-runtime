@@ -44,7 +44,7 @@ tracing-subscriber = {
     "parking_lot",
   ]
 }
-windows = { version = "0.62", features = ["Win32_Security"] }
+windows = { version = "0.101", features = ["Win32_Security"] }
 
 [profile.release]
 opt-level = "s"
