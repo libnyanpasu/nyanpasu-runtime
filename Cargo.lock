@@ -2189,6 +2189,7 @@ dependencies = [
  "http",
  "indexmap",
  "interprocess",
+ "libc",
  "nyanpasu-core-metadata",
  "nyanpasu-logging",
  "nyanpasu-utils",
