@@ -85,11 +85,11 @@ impl CoreManager {
             running
                 .then(|| {
                     dns.desired(&active.plan.effective_document)
-                        .map(|intent| (intent, active.instance.epoch()))
+                        .map(|intent| (intent, active.instance.epoch(), active.instance.pid()))
                 })
                 .flatten()
         });
-        let Some((intent, epoch)) = desired else {
+        let Some((intent, epoch, core_pid)) = desired else {
             self.dns_restore(ctrl).await;
             return;
         };
@@ -131,7 +131,7 @@ impl CoreManager {
         }
 
         let dns_timeout = self.inner.options.dns_timeout;
-        match tokio::time::timeout(dns_timeout, dns.apply(&intent, epoch)).await {
+        match tokio::time::timeout(dns_timeout, dns.apply(&intent, epoch, core_pid)).await {
             Ok(Ok(mut record)) => {
                 if let Some((interface, previous)) = baseline {
                     if record.interface != interface {

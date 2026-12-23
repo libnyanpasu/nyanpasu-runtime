@@ -63,6 +63,7 @@ impl DnsController for FakeDns {
         &'a self,
         intent: &'a DnsIntent,
         runtime_epoch: Epoch,
+        core_pid: Option<u32>,
     ) -> BoxFuture<'a, Result<DnsOverrideRecord, DnsError>> {
         Box::pin(async move {
             if self.hang_apply.load(Ordering::SeqCst) {
@@ -71,6 +72,7 @@ impl DnsController for FakeDns {
             if self.fail_apply.load(Ordering::SeqCst) {
                 return Err(DnsError::Command("injected apply failure".into()));
             }
+            assert!(core_pid.is_some(), "a process core is identified by pid");
             let previous =
                 std::mem::replace(&mut *self.current.lock().unwrap(), intent.servers.clone());
             self.applied
