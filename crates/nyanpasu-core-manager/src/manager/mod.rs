@@ -881,6 +881,7 @@ fn spawn_forwarder(
             };
             inner.publish_epoch_status(epoch, status);
             if terminal {
+                CoreManager { inner }.dns_restore_after_exit().await;
                 break;
             }
         }

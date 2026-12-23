@@ -192,6 +192,21 @@ impl CoreManager {
         }
     }
 
+    /// Undoes the override of a core that died on its own. Its supervisor has
+    /// given up, so no transaction is coming to run the converge tail, and the
+    /// host would keep resolving through a dead core.
+    ///
+    /// Runs on the epoch's forwarder: every transaction that retires an epoch
+    /// aborts its forwarder first, so holding the control lock here means the
+    /// slot is still this epoch's.
+    pub(super) async fn dns_restore_after_exit(&self) {
+        if self.inner.dns.is_none() {
+            return;
+        }
+        let mut ctrl = self.inner.ctrl.lock().await;
+        self.dns_restore(&mut ctrl).await;
+    }
+
     /// Record-before-side-effect persistence, durably: a torn write would
     /// leave an orphan record that cannot be parsed and therefore cannot be
     /// undone, and an unsynced one could vanish in the crash it exists to
