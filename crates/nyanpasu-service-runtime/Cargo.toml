@@ -17,6 +17,9 @@ build = "build.rs"
 name = "nyanpasu_service"
 
 [dependencies]
+manifest-core.workspace = true
+manifest-metadata.workspace = true
+manifest-signature.workspace = true
 nyanpasu-logging = { path = "../nyanpasu-logging" }
 nyanpasu-core-manager = { path = "../nyanpasu-core-manager" }
 nyanpasu-ipc = {
