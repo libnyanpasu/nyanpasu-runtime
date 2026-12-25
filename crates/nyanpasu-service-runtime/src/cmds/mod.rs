@@ -80,6 +80,13 @@ struct Cli {
 enum Commands {
     /// Install the service
     Install(install::InstallCommand),
+    /// Approve exactly one executable digest for the selected slot.
+    ApproveCore {
+        #[arg(long,value_parser=rpc::CoreTypeParser)]
+        core_type: nyanpasu_utils::core::CoreType,
+        #[arg(long)]
+        binary_sha256: nyanpasu_core_metadata::Sha256Hex,
+    },
     /// Uninstall the service
     Uninstall,
     /// Start the service
@@ -158,6 +165,14 @@ pub async fn process() -> Result<(), CommandError> {
     if !is_unprivileged(&cli.command) && !crate::utils::must_check_elevation() {
         return Err(CommandError::PermissionDenied);
     }
+    // File logging can create the data directory before server startup.
+    #[cfg(windows)]
+    if matches!(
+        cli.command,
+        Some(Commands::Install(_) | Commands::Server(_))
+    ) {
+        crate::core_store::ensure_service_dirs()?;
+    }
     if matches!(cli.command, Some(Commands::Server(_))) {
         logging::init(cli.verbose, true)?;
     } else {
@@ -165,6 +180,17 @@ pub async fn process() -> Result<(), CommandError> {
     }
 
     match cli.command {
+        Some(Commands::ApproveCore {
+            core_type,
+            binary_sha256,
+        }) => {
+            crate::core_store::Store::approve(
+                &crate::utils::dirs::service_data_dir(),
+                &core_type,
+                binary_sha256,
+            )?;
+            Ok(())
+        }
         Some(Commands::Install(ctx)) => {
             Ok(tokio::task::spawn_blocking(move || install::install(ctx)).await??)
         }

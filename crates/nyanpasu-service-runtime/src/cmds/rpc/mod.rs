@@ -46,7 +46,7 @@ impl From<CoreTypeArg> for CoreType {
 /// (`{"clash":"mihomo"}`). The name is tried first; the JSON parse is the
 /// fallback, so no old invocation changes meaning.
 #[derive(Clone)]
-struct CoreTypeParser;
+pub(super) struct CoreTypeParser;
 
 impl TypedValueParser for CoreTypeParser {
     type Value = CoreType;
