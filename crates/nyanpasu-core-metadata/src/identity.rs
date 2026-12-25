@@ -8,7 +8,9 @@ use crate::ClashCoreKind;
 /// The digest of the executable, independent of its packaging.
 #[derive(Debug, Clone, Copy, Eq, PartialEq, Hash, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
-pub struct Sha256Hex(pub [u8; 32]);
+#[derive(specta::Type)]
+#[specta(transparent)]
+pub struct Sha256Hex(#[specta(type=String)] pub [u8; 32]);
 
 impl FromStr for Sha256Hex {
     type Err = &'static str;

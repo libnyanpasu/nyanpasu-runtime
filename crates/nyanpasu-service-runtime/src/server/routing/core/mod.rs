@@ -1,6 +1,6 @@
 use axum::Router;
 use nyanpasu_ipc::{
-    api::contract::{CoreCheck, CoreStart, CoreStop, CoreV2Operation, CoreV2Status, CoreV2Submit},
+    api::contract::{CoreCheck, CoreV2Operation, CoreV2Status, CoreV2Submit},
     server::RegisterOperation,
 };
 
@@ -10,8 +10,6 @@ pub mod check;
 mod ingest;
 use axum::routing::post;
 use nyanpasu_ipc::api::core::ingest::{CURRENT, FINISH, INGEST};
-pub mod start;
-pub mod stop;
 pub mod v2;
 
 pub fn setup() -> Router<AppState> {
@@ -19,8 +17,6 @@ pub fn setup() -> Router<AppState> {
         .route(INGEST, post(ingest::ingest))
         .route(FINISH, post(ingest::finish))
         .route(CURRENT, post(ingest::current))
-        .register(CoreStart, start::start)
-        .register(CoreStop, stop::stop)
         .register(CoreCheck, check::check)
         .register(CoreV2Submit, v2::submit)
         .register(CoreV2Operation, v2::operation)
