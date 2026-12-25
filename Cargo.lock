@@ -2270,7 +2270,7 @@ dependencies = [
 
 [[package]]
 name = "nyanpasu-ipc"
-version = "2.0.5"
+version = "3.0.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -2372,7 +2372,7 @@ dependencies = [
 
 [[package]]
 name = "nyanpasu-service"
-version = "2.0.5"
+version = "3.0.0"
 dependencies = [
  "nyanpasu-service-runtime",
  "nyanpasu-utils",
@@ -2384,7 +2384,7 @@ dependencies = [
 
 [[package]]
 name = "nyanpasu-service-runtime"
-version = "2.0.5"
+version = "3.0.0"
 dependencies = [
  "ansi-str",
  "anyhow",

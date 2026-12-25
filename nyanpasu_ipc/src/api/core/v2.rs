@@ -107,6 +107,7 @@ pub enum CoreCommandInfo<'n> {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         local_ipc: Option<LocalIpcSettingsInfo>,
         core_type: Cow<'n, nyanpasu_utils::core::CoreType>,
+        binary_sha256: nyanpasu_core_metadata::Sha256Hex,
         /// The full config document, as text. Never a path.
         config: Cow<'n, str>,
         /// FNV-1a hex digest of `config` as the caller computed it; verified
@@ -227,6 +228,7 @@ mod tests {
         let request = CoreSubmitReq {
             operation_id: Cow::Borrowed("00112233445566778899aabbccddeeff"),
             command: CoreCommandInfo::Reconcile {
+                binary_sha256: nyanpasu_core_metadata::Sha256Hex([0xab; 32]),
                 local_ipc: None,
                 core_type: Cow::Owned(nyanpasu_utils::core::CoreType::Clash(
                     nyanpasu_utils::core::ClashCoreType::Mihomo,
@@ -245,6 +247,33 @@ mod tests {
         let decoded: CoreSubmitReq<'_> = serde_json::from_str(&encoded).unwrap();
         assert_eq!(decoded.operation_id, request.operation_id);
         assert!(matches!(decoded.command, CoreCommandInfo::Reconcile { .. }));
+    }
+
+    #[test]
+    fn checks_and_reconciles_require_a_canonical_hash() {
+        for digest in [
+            None,
+            Some("A".repeat(64)),
+            Some("f".repeat(63)),
+            Some("f".repeat(64)),
+        ] {
+            let mut check =
+                serde_json::json!({"core_type":{"clash":"mihomo"},"config_file":"cfg.yaml"});
+            let mut command = serde_json::json!({"type":"reconcile","core_type":{"clash":"mihomo"},"config":"mixed-port: 7890"});
+            if let Some(hash) = &digest {
+                check["binary_sha256"] = hash.clone().into();
+                command["binary_sha256"] = hash.clone().into();
+            }
+            let valid = digest == Some("f".repeat(64));
+            assert_eq!(
+                serde_json::from_value::<crate::api::core::check::CoreCheckReq>(check).is_ok(),
+                valid
+            );
+            assert_eq!(
+                serde_json::from_value::<CoreCommandInfo>(command).is_ok(),
+                valid
+            );
+        }
     }
 
     #[test]

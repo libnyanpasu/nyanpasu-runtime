@@ -14,7 +14,7 @@ use std::{
 
 use nyanpasu_ipc::api::{
     CoreErrorKind, R, RBuilder, ResponseCode,
-    core::{check::CoreCheckReq, start::CoreStartReq, v2::ReconcileOutcomeKind},
+    core::{check::CoreCheckReq, v2::ReconcileOutcomeKind},
     log::LogsResBody,
     network::set_dns::NetworkSetDnsReq,
     status::{
@@ -243,18 +243,6 @@ fn the_legacy_core_error_envelopes_are_pinned() {
 }
 
 #[test]
-fn the_core_start_request_is_pinned() {
-    let request = CoreStartReq {
-        core_type: Cow::Owned(CoreType::Clash(ClashCoreType::Mihomo)),
-        config_file: Cow::Owned(PathBuf::from("/etc/nyanpasu/config.yaml")),
-    };
-    assert_eq!(
-        serde_json::to_string(&request).unwrap(),
-        r#"{"core_type":{"clash":"mihomo"},"config_file":"/etc/nyanpasu/config.yaml"}"#
-    );
-}
-
-#[test]
 fn every_core_type_tag_is_pinned() {
     let cases = [
         (ClashCoreType::Mihomo, r#"{"clash":"mihomo"}"#),
@@ -313,6 +301,8 @@ fn the_logs_response_is_pinned() {
 #[test]
 fn the_status_response_is_pinned() {
     let body = StatusResBody {
+        core_store: None,
+        core_compat_sha256: None,
         log_query_version: None,
         version: Cow::Borrowed("9.9.9-golden"),
         core_infos: CoreInfos {
@@ -583,6 +573,8 @@ fn the_config_revision_info_is_pinned() {
 #[test]
 fn the_enriched_status_response_is_pinned() {
     let body = StatusResBody {
+        core_store: None,
+        core_compat_sha256: None,
         log_query_version: None,
         version: Cow::Borrowed("9.9.9-golden"),
         core_infos: CoreInfos {
@@ -823,11 +815,13 @@ fn the_revision_id_info_is_pinned() {
 #[test]
 fn the_core_check_request_is_pinned() {
     let request = CoreCheckReq {
+        binary_sha256: nyanpasu_core_metadata::Sha256Hex([0xab; 32]),
+        transaction: None,
         core_type: Cow::Owned(CoreType::Clash(ClashCoreType::Mihomo)),
         config_file: Cow::Owned(PathBuf::from("/etc/nyanpasu/config.yaml")),
     };
     assert_eq!(
         serde_json::to_string(&request).unwrap(),
-        r#"{"core_type":{"clash":"mihomo"},"config_file":"/etc/nyanpasu/config.yaml"}"#
+        r#"{"core_type":{"clash":"mihomo"},"binary_sha256":"abababababababababababababababababababababababababababababababab","config_file":"/etc/nyanpasu/config.yaml"}"#
     );
 }

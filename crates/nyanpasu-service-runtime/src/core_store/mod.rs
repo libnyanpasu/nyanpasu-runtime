@@ -2,6 +2,7 @@
 mod archive;
 mod catalog;
 mod guard;
+pub(crate) mod policy;
 
 use anyhow::{Context, Result, ensure};
 use nyanpasu_core_metadata::{ClashCoreKind, CoreIdentity, Sha256Hex};
@@ -57,7 +58,7 @@ impl Slot {
     fn new(core: &CoreType) -> Result<Self> {
         use ClashCoreType::*;
         let CoreType::Clash(slot) = core else {
-            anyhow::bail!("unsupported slot")
+            anyhow::bail!(CoreErrorKind::UnsupportedSlot)
         };
         let kind = match slot {
             Mihomo | MihomoAlpha => ClashCoreKind::Mihomo,
@@ -160,10 +161,62 @@ impl Store {
         replace(&dir, "approved.json", &expected)
     }
 
+    /// Run once before accepting requests. Only remove our own abandoned
+    /// staging directories and non-current content-addressed copies.
+    pub(crate) fn recover(&self) -> Result<()> {
+        let root = self.data_directory()?.child("cores", true)?;
+        for core in CoreType::get_supported_cores() {
+            if !root.path.join(core.as_ref()).try_exists()? {
+                continue;
+            }
+            let dir = self.directory(core, false)?;
+            let current = if dir.path.join("current.json").try_exists()? {
+                let Ok(record) = read::<Record>(&dir, "current.json") else {
+                    continue;
+                };
+                if record.core_type != *core {
+                    continue;
+                }
+                Some(record.binary_sha256)
+            } else {
+                None
+            };
+            for item in fs::read_dir(&dir.path)? {
+                let item = item?;
+                let Ok(name) = item.file_name().into_string() else {
+                    continue;
+                };
+                if (name.starts_with(".candidate-")
+                    || name.parse::<Sha256Hex>().is_ok_and(|h| Some(h) != current))
+                    && item.file_type()?.is_dir()
+                    && Directory::open(&item.path()).is_ok()
+                {
+                    let _ = fs::remove_dir_all(item.path());
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn clear(data: &Path) -> Result<()> {
+        if !data.try_exists()? {
+            return Ok(());
+        }
+        let parent = Self::new(data.to_owned(), PathBuf::new(), false).data_directory()?;
+        let path = data.join("cores");
+        if path.try_exists()? {
+            let store = parent.child("cores", false)?;
+            drop(store);
+            fs::remove_dir_all(path)?;
+        }
+        Ok(())
+    }
+
     pub fn current(&self, core: &CoreType) -> Result<Option<Record>> {
         let Some(record) = self.current_record(core)? else {
             return Ok(None);
         };
+        self.validate(core, &record)?;
         let parent = self
             .directory(core, false)?
             .child(&record.binary_sha256.to_string(), false)
@@ -177,9 +230,7 @@ impl Store {
         if !dir.path.join("current.json").try_exists()? {
             return Ok(None);
         }
-        let record: Record = read(&dir, "current.json")?;
-        self.validate(core, &record)?;
-        Ok(Some(record))
+        read(&dir, "current.json").map(Some)
     }
 
     fn validate(&self, core: &CoreType, record: &Record) -> Result<CoreIdentity> {
@@ -187,11 +238,12 @@ impl Store {
         ensure!(&record.core_type == core, "slot mismatch");
         ensure!(
             record.anchor != Anchor::AdminApproved || self.allow_unanchored,
-            "unanchored cores disabled"
+            CoreErrorKind::UnanchoredDisabled
         );
         let identity = CoreIdentity::from_tag(slot.kind, slot.alpha, &record.version)
             .context("invalid record")?;
         ensure!(identity.version() == record.version, "noncanonical record");
+        policy::check(core, &identity)?;
         Ok(identity)
     }
 
@@ -228,7 +280,7 @@ impl Store {
                     archive::copy(install.file(name)?, &mut out)?
                 }
                 Anchor::AdminApproved => {
-                    ensure!(store.allow_unanchored, "unanchored cores disabled");
+                    ensure!(store.allow_unanchored, CoreErrorKind::UnanchoredDisabled);
                     archive::copy(payload, &mut out)?
                 }
             };
@@ -252,7 +304,11 @@ impl Store {
         })
         .await
         .map_err(join_error)??;
+        if let Some(signed) = &expected {
+            policy::check(&core, signed)?;
+        }
         let identity = probe(slot, &locked).await?;
+        policy::check(&core, &identity)?;
         drop(locked);
         ensure!(
             expected.is_none_or(|version| version == identity),
@@ -363,14 +419,19 @@ impl Store {
             || guard::verified(dest.file(name), hash),
         )?;
         dest.sync()?;
-        // An explicit, verified repair must work even if the old policy
-        // no longer accepts a previously confirmed version.
-        let old = read::<Record>(&dir, "current.json")
-            .ok()
-            .filter(|r| &r.core_type == core);
-        replace(&dir, "current.json", &candidate.record)?;
+        Self::publish(&dir, &candidate.record)?;
         pending.remove(core);
-        if let Some(old) = old.filter(|item| item.binary_sha256 != hash) {
+        Ok(())
+    }
+
+    fn publish(dir: &Directory, record: &Record) -> Result<()> {
+        // Old metadata is only a cleanup hint. Never require the old version
+        // to pass today's policy before publishing its verified replacement.
+        let old = read::<Record>(dir, "current.json").ok();
+        replace(dir, "current.json", record)?;
+        if let Some(old) = old.filter(|item| {
+            item.core_type == record.core_type && item.binary_sha256 != record.binary_sha256
+        }) {
             // Running images may still be in use on Windows.
             let _ = fs::remove_dir_all(dir.path.join(old.binary_sha256.to_string()));
         }

@@ -18,7 +18,7 @@ use nyanpasu_core_manager::{
 use nyanpasu_ipc::api::{
     ResponseCode,
     contract::{
-        CoreCheck, CoreStart, CoreStop, CoreV2Operation, CoreV2Status, CoreV2Submit, IpcOperation,
+        CoreCheck, CoreStop, CoreV2Operation, CoreV2Status, CoreV2Submit, IpcOperation,
         LogsInspect, LogsRetrieve, NetworkSetDns, Status as StatusOp,
     },
     core::{
@@ -282,6 +282,11 @@ async fn two_states_are_independent() {
     let first_envelope: StatusRes<'static> = body_of(first_response).await;
     let second_envelope: StatusRes<'static> = body_of(second_response).await;
     let first_body = first_envelope.data.unwrap();
+    assert_eq!(first_body.core_store, Some(true));
+    assert_eq!(
+        first_body.core_compat_sha256,
+        Some(crate::core_store::policy::digest())
+    );
     let second_body = second_envelope.data.unwrap();
     assert_eq!(
         first_body.runtime_infos.service_data_dir.as_ref(),
@@ -294,7 +299,7 @@ async fn two_states_are_independent() {
 }
 
 /// Ask the router for `Op`'s address and report only whether it is mounted.
-/// A body-less POST to `/core/start` is answered 4xx by the extractor, which
+/// A body-less POST to `/core/check` is answered 4xx by the extractor, which
 /// still proves the route exists — 404/405 are the only failures here.
 async fn probe(state: AppState, method: Method, path: &str) -> StatusCode {
     create_router(state)
@@ -313,9 +318,15 @@ async fn probe(state: AppState, method: Method, path: &str) -> StatusCode {
 #[tokio::test]
 async fn every_operation_is_mounted_where_its_contract_says() {
     let env = TestEnv::new().await;
+    assert_eq!(
+        probe(env.state.clone(), Method::POST, "/core/start").await,
+        StatusCode::NOT_FOUND
+    );
     let addresses = [
+        (Method::POST, nyanpasu_ipc::api::core::ingest::INGEST),
+        (Method::POST, nyanpasu_ipc::api::core::ingest::FINISH),
+        (Method::POST, nyanpasu_ipc::api::core::ingest::CURRENT),
         (StatusOp::METHOD, StatusOp::PATH),
-        (CoreStart::METHOD, CoreStart::PATH),
         (CoreStop::METHOD, CoreStop::PATH),
         (CoreCheck::METHOD, CoreCheck::PATH),
         (CoreV2Submit::METHOD, CoreV2Submit::PATH),
@@ -461,6 +472,8 @@ async fn checking_an_unresolvable_config_answers_in_the_envelope() {
         env.state.clone(),
         CoreCheck::PATH,
         &CoreCheckReq {
+            binary_sha256: nyanpasu_core_metadata::Sha256Hex([0xab; 32]),
+            transaction: None,
             core_type: Cow::Borrowed(&core_type),
             config_file: Cow::Borrowed(&missing),
         },
@@ -482,7 +495,7 @@ async fn checking_an_unresolvable_config_answers_in_the_envelope() {
 /// does not. Both failures reach the client through the same envelope, and the
 /// kind is what tells them apart without parsing the message.
 #[tokio::test]
-async fn applying_without_a_core_binary_reports_binary_not_found() {
+async fn applying_without_a_core_binary_reports_not_ingested() {
     use nyanpasu_ipc::api::core::v2::{
         CORE_V2_SUBMIT_ENDPOINT, CoreCommandInfo, CoreSubmitReq, CoreSubmitRes,
     };
@@ -490,6 +503,11 @@ async fn applying_without_a_core_binary_reports_binary_not_found() {
     let core_type = CoreType::Clash(ClashCoreType::Mihomo);
     let data_dir = &env.state.runtime.nyanpasu_data_dir;
     std::fs::create_dir_all(data_dir).unwrap();
+    std::fs::write(
+        data_dir.join(core_type.get_executable_name()),
+        b"must never execute",
+    )
+    .unwrap();
     let id = "1021324354657687-98a9bacb-dcedfe0f";
 
     let response = post_json(
@@ -498,6 +516,7 @@ async fn applying_without_a_core_binary_reports_binary_not_found() {
         &CoreSubmitReq {
             operation_id: Cow::Borrowed(id),
             command: CoreCommandInfo::Reconcile {
+                binary_sha256: nyanpasu_core_metadata::Sha256Hex([0xab; 32]),
                 local_ipc: None,
                 core_type: Cow::Borrowed(&core_type),
                 config: Cow::Borrowed("mixed-port: 7890\n"),
@@ -512,7 +531,7 @@ async fn applying_without_a_core_binary_reports_binary_not_found() {
     assert_eq!(envelope.code, ResponseCode::OtherError);
     assert_eq!(
         envelope.error_kind.as_deref(),
-        Some("binary_not_found"),
+        Some("core_not_ingested"),
         "{}",
         envelope.msg
     );
