@@ -111,7 +111,20 @@ pub async fn server_inner(
     #[cfg(windows)]
     tracing::info!(sids = ?sids_str, "Loaded acl file");
 
-    crate::server::run(runtime_infos, ctx.local_ipc_policy.into(), token, sids_str).await?;
+    // Inspect the configured path before canonicalization can hide a redirect.
+    let store = crate::core_store::Store::new(
+        runtime_infos.service_data_dir.clone(),
+        ctx.nyanpasu_app_dir,
+        ctx.allow_unanchored_cores,
+    );
+    crate::server::run(
+        runtime_infos,
+        store,
+        ctx.local_ipc_policy.into(),
+        token,
+        sids_str,
+    )
+    .await?;
     Ok(())
 }
 

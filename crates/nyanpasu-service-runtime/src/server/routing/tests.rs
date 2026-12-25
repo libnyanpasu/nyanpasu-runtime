@@ -67,6 +67,11 @@ impl TestEnv {
         });
         let transparent_proxy = TransparentProxy::new(core_manager.clone());
         let state = AppState {
+            store: crate::core_store::Store::new(
+                runtime.service_data_dir.clone(),
+                runtime.nyanpasu_app_dir.clone(),
+                false,
+            ),
             core_manager,
             hub: EventHub::new(),
             runtime,

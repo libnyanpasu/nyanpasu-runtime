@@ -82,7 +82,7 @@ sysinfo = "0.39.0"
 thiserror.workspace = true
 timeago = { version = "0.6", default-features = false }
 tokio = { workspace = true, features = ["full", "test-util"] }
-tokio-util = { workspace = true }
+tokio-util = { workspace = true, features = ["io"] }
 tower-http = { version = "0.7", features = ["catch-panic", "request-id", "trace"] }
 tracing.workspace = true
 tracing-appender.workspace = true
