@@ -68,7 +68,7 @@ pub async fn server_inner(
     // check dirs accessibility
     let nyanpasu_config_dir = dunce::canonicalize(&ctx.nyanpasu_config_dir)?;
     let nyanpasu_data_dir = dunce::canonicalize(&ctx.nyanpasu_data_dir)?;
-    let nyanpasu_app_dir = dunce::canonicalize(&ctx.nyanpasu_app_dir)?;
+    let nyanpasu_app_dir = ctx.nyanpasu_app_dir;
 
     let service_data_dir = crate::utils::dirs::service_data_dir();
     let service_config_dir = crate::utils::dirs::service_config_dir();
@@ -114,9 +114,10 @@ pub async fn server_inner(
     // Inspect the configured path before canonicalization can hide a redirect.
     let store = crate::core_store::Store::new(
         runtime_infos.service_data_dir.clone(),
-        ctx.nyanpasu_app_dir,
+        runtime_infos.nyanpasu_app_dir.clone(),
         ctx.allow_unanchored_cores,
     );
+    store.recover()?;
     crate::server::run(
         runtime_infos,
         store,

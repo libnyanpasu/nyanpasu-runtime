@@ -84,21 +84,12 @@ fn legacy_json_core_type(value: &str) -> Option<CoreType> {
 /// them.
 #[derive(Debug, Subcommand)]
 pub enum RpcCommand {
-    /// Start specific core with the given config file
-    StartCore {
-        /// The core type to start
-        #[clap(long)]
-        #[arg(value_parser = CoreTypeParser)]
-        core_type: nyanpasu_utils::core::CoreType,
-
-        /// The path to the core config fileW
-        #[clap(long)]
-        config_file: std::path::PathBuf,
-    },
     /// Stop the running core
     StopCore,
     /// Dry-run a config against a core binary without touching the running core
     CheckConfig {
+        #[clap(long)]
+        binary_sha256: nyanpasu_core_metadata::Sha256Hex,
         /// The core type to check the config against
         #[clap(long)]
         #[arg(value_parser = CoreTypeParser)]
@@ -117,21 +108,6 @@ pub enum RpcCommand {
 pub async fn rpc(commands: RpcCommand) -> Result<(), crate::cmds::CommandError> {
     // let client = Client::new().await?;
     match commands {
-        RpcCommand::StartCore {
-            core_type,
-            config_file,
-        } => {
-            let client = Client::service_default();
-
-            let payload = nyanpasu_ipc::api::core::start::CoreStartReq {
-                core_type: Cow::Borrowed(&core_type),
-                config_file: Cow::Borrowed(&config_file),
-            };
-            client
-                .start_core(&payload)
-                .await
-                .map_err(|e| crate::cmds::CommandError::Other(e.into()))?;
-        }
         RpcCommand::StopCore => {
             let client = Client::service_default();
             client
@@ -140,11 +116,14 @@ pub async fn rpc(commands: RpcCommand) -> Result<(), crate::cmds::CommandError> 
                 .map_err(|e| crate::cmds::CommandError::Other(e.into()))?;
         }
         RpcCommand::CheckConfig {
+            binary_sha256,
             core_type,
             config_file,
         } => {
             let client = Client::service_default();
             let payload = nyanpasu_ipc::api::core::check::CoreCheckReq {
+                binary_sha256,
+                transaction: None,
                 core_type: Cow::Borrowed(&core_type),
                 config_file: Cow::Borrowed(&config_file),
             };

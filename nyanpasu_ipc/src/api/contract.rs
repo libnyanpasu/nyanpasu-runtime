@@ -22,7 +22,6 @@ use super::{
     R,
     core::{
         check::CORE_CHECK_ENDPOINT,
-        start::CORE_START_ENDPOINT,
         stop::CORE_STOP_ENDPOINT,
         v2::{
             CORE_V2_OPERATION_ENDPOINT, CORE_V2_STATUS_ENDPOINT, CORE_V2_SUBMIT_ENDPOINT,
@@ -95,16 +94,6 @@ impl IpcOperation for Status {
     const PATH: &'static str = STATUS_ENDPOINT;
     type Req<'a> = ();
     type Data = StatusResBody<'static>;
-}
-
-/// `POST /core/start`
-pub struct CoreStart;
-
-impl IpcOperation for CoreStart {
-    const METHOD: Method = Method::POST;
-    const PATH: &'static str = CORE_START_ENDPOINT;
-    type Req<'a> = super::core::start::CoreStartReq<'a>;
-    type Data = ();
 }
 
 /// `POST /core/stop`
@@ -247,10 +236,6 @@ mod tests {
     #[test]
     fn every_operation_keeps_its_legacy_path_and_method() {
         assert_eq!((Status::METHOD, Status::PATH), (Method::GET, "/status"));
-        assert_eq!(
-            (CoreStart::METHOD, CoreStart::PATH),
-            (Method::POST, "/core/start")
-        );
         assert_eq!(
             (CoreStop::METHOD, CoreStop::PATH),
             (Method::POST, "/core/stop")

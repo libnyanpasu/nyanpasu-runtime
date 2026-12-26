@@ -10,7 +10,7 @@ use reqwest_websocket::Message;
 use crate::api::{
     self,
     contract::{
-        CoreCheck, CoreStart, CoreStop, CoreV2Operation, CoreV2Status, CoreV2Submit, LogsInspect,
+        CoreCheck, CoreStop, CoreV2Operation, CoreV2Status, CoreV2Submit, LogsInspect,
         LogsRetrieve, NetworkSetDns, NetworkTransparentProxyDiagnosticsQuery,
         NetworkTransparentProxyReconcile, NetworkTransparentProxyStatusQuery, Status,
     },
@@ -77,10 +77,6 @@ impl Client {
             .ok_or(ClientError::EmptyData {
                 operation: STATUS_ENDPOINT,
             })
-    }
-
-    pub async fn start_core(&self, payload: &api::core::start::CoreStartReq<'_>) -> Result<()> {
-        self.call::<CoreStart>(Some(payload)).await.map(|_| ())
     }
 
     pub async fn stop_core(&self) -> Result<()> {

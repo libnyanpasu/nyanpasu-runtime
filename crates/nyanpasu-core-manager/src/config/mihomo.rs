@@ -478,6 +478,7 @@ mod tests {
     fn spec(kind: CoreKind, binary: &str) -> InstanceSpec {
         InstanceSpec {
             core: CoreSpec {
+                execution_guard: None,
                 kind,
                 binary_path: binary.into(),
                 version: None,

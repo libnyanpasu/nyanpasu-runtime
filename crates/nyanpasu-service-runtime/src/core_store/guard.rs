@@ -273,6 +273,13 @@ mod tests {
         assert!(Directory::open(tmp.path()).is_err());
     }
 
+    #[cfg(windows)]
+    #[test]
+    fn trusted_installer_ancestors_are_accepted() {
+        let windows = PathBuf::from(std::env::var_os("SystemRoot").unwrap());
+        Directory::open(&windows.join("System32")).unwrap();
+    }
+
     #[test]
     fn hard_links_are_rejected() {
         let tmp = tempfile::tempdir().unwrap();
@@ -293,6 +300,42 @@ mod tests {
         let path = tmp.path().join("redirect");
         std::os::unix::fs::symlink(tmp.path(), &path).unwrap();
         assert!(open(&path, true, true, false).is_err());
+    }
+
+    #[test]
+    fn policy_rejected_record_does_not_block_publication() {
+        use super::super::{Anchor, ClashCoreType, CoreType, Record, Store, replace};
+        let tmp = tempfile::tempdir().unwrap();
+        // Exercise the atomic publication step without requiring a privileged installation.
+        let dir = Directory {
+            path: tmp.path().to_owned(),
+            #[cfg(unix)]
+            handles: vec![File::open(tmp.path()).unwrap()],
+            #[cfg(windows)]
+            handles: vec![],
+            install: false,
+        };
+        let store = Store::new(PathBuf::new(), PathBuf::new(), false);
+        let core = CoreType::Clash(ClashCoreType::Mihomo);
+        let mut record = Record {
+            core_type: core.clone(),
+            binary_sha256: Sha256Hex([1; 32]),
+            version: "2.0.0".into(),
+            anchor: Anchor::SignedManifest,
+        };
+        replace(&dir, "current.json", &record).unwrap();
+        assert_eq!(
+            store.validate(&core, &record).unwrap_err().downcast_ref(),
+            Some(&CoreErrorKind::TooNew)
+        );
+        record.version = "1.19.33".into();
+        record.binary_sha256 = Sha256Hex([2; 32]);
+        store.validate(&core, &record).unwrap();
+        Store::publish(&dir, &record).unwrap();
+        let current: Record =
+            serde_json::from_reader(File::open(dir.path.join("current.json")).unwrap()).unwrap();
+        assert_eq!(current.binary_sha256, record.binary_sha256);
+        store.validate(&core, &current).unwrap();
     }
 
     #[test]
