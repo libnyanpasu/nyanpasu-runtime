@@ -6,7 +6,8 @@ repository.workspace = true
 license.workspace = true
 
 [dependencies]
-constcat = "0.6"
+strum.workspace = true
+hex = "0.4"
 enumset = { version = "1", features = ["serde"] }
 schemars = { version = "1", features = ["derive"] }
 semver = { version = "1", features = ["serde"] }

@@ -95,8 +95,8 @@ See `crates/nyanpasu-core-manager/README.md` for state machine diagrams and the 
 
 A pure data/metadata crate — the shared "vocabulary" between the core manager and the IPC layer:
 
-- `CoreKind` / `ClashCoreKind` and `ClashCoreResourceVariant` (with platform-aware `binary_name()`).
-- `CoreDistribution` / `VariantTag` — identity of an installed core build.
+- `CoreKind` / `ClashCoreKind` for runtime behavior.
+- `Sha256Hex` and `CoreIdentity` for executable digests and normalized versions.
 - `Feature` / `FeatureSupport` — version-gated capability checks (e.g. `NamedPipeIpc`, `UnixSocketIpc`).
 - `LogFrame` / `LogLevel` — normalized core console log records shared by the log pipeline.
 
