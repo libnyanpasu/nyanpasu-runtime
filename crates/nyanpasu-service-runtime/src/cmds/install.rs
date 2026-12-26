@@ -34,6 +34,9 @@ pub struct InstallCommand {
         env = "NYANPASU_LOCAL_IPC_POLICY"
     )]
     local_ipc_policy: LocalIpcPolicyArg,
+    /// Permit explicitly approved slot/digest pairs.
+    #[clap(long)]
+    allow_unanchored_cores: bool,
 }
 
 pub fn install(ctx: InstallCommand) -> Result<(), CommandError> {
@@ -58,10 +61,9 @@ pub fn install_with(manager: &dyn ServiceManager, ctx: InstallCommand) -> Result
     tracing::info!("suggested service data dir: {:?}", service_data_dir);
     tracing::info!("suggested service config dir: {:?}", service_config_dir);
     // copy nyanpasu service binary to the service data dir
-    if !service_data_dir.exists() {
+    #[cfg(not(windows))]
+    {
         std::fs::create_dir_all(&service_data_dir)?;
-    }
-    if !service_config_dir.exists() {
         std::fs::create_dir_all(&service_config_dir)?;
     }
     #[cfg(unix)]
@@ -163,7 +165,7 @@ fn build_install_ctx(
     ctx: &InstallCommand,
     environment: Vec<(String, String)>,
 ) -> ServiceInstallCtx {
-    ServiceInstallCtx {
+    let mut install = ServiceInstallCtx {
         label,
         program: paths.program,
         args: vec![
@@ -184,7 +186,11 @@ fn build_install_ctx(
         environment: Some(environment),
         autostart: true,
         restart_policy: RestartPolicy::default(),
+    };
+    if ctx.allow_unanchored_cores {
+        install.args.push("--allow-unanchored-cores".into());
     }
+    install
 }
 
 #[cfg(all(test, not(target_os = "macos")))]
@@ -203,6 +209,7 @@ mod tests {
                 nyanpasu_config_dir: "config".into(),
                 nyanpasu_app_dir: "app".into(),
                 local_ipc_policy: LocalIpcPolicyArg::Disable,
+                allow_unanchored_cores: false,
             },
         );
 
@@ -221,6 +228,7 @@ mod tests {
                 nyanpasu_config_dir: "config".into(),
                 nyanpasu_app_dir: "app".into(),
                 local_ipc_policy: LocalIpcPolicyArg::Disable,
+                allow_unanchored_cores: false,
             },
         );
 
@@ -236,6 +244,7 @@ mod tests {
             nyanpasu_config_dir: "config".into(),
             nyanpasu_app_dir: "app".into(),
             local_ipc_policy: LocalIpcPolicyArg::Disable,
+            allow_unanchored_cores: false,
         };
         let environment = vec![("HOME".into(), "home".into())];
         let install_ctx = build_install_ctx(

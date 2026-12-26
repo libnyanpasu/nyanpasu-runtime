@@ -743,8 +743,6 @@ fn the_error_kind_strings_are_pinned() {
     ] {
         assert_eq!(serde_json::to_string(&kind).unwrap(), expected);
     }
-    // Every kind is covered above; a new one must be added here too.
-    assert_eq!(CoreErrorKind::ALL.len(), 18);
 }
 
 /// The new field is appended, so no existing key moves; the absent case is

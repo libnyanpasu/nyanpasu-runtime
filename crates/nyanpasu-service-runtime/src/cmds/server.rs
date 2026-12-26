@@ -24,6 +24,8 @@ pub struct ServerContext {
     /// run as service
     #[clap(long, default_value = "false")]
     pub service: bool,
+    #[clap(long)]
+    pub allow_unanchored_cores: bool,
     /// How the core's control plane is reached.
     ///
     /// `default_value` is mandatory, not cosmetic: a service definition written
@@ -73,10 +75,9 @@ pub async fn server_inner(
     tracing::info!("suggested service data dir: {:?}", service_data_dir);
     tracing::info!("suggested service config dir: {:?}", service_config_dir);
 
-    if !service_data_dir.exists() {
+    #[cfg(not(windows))]
+    {
         std::fs::create_dir_all(&service_data_dir)?;
-    }
-    if !service_config_dir.exists() {
         std::fs::create_dir_all(&service_config_dir)?;
     }
 
