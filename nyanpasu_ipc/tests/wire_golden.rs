@@ -743,6 +743,11 @@ fn the_error_kind_strings_are_pinned() {
     ] {
         assert_eq!(serde_json::to_string(&kind).unwrap(), expected);
     }
+    // Cover v3 additions through the same derived spelling the client consumes.
+    for kind in <CoreErrorKind as strum::VariantArray>::VARIANTS {
+        assert_eq!(serde_json::to_value(kind).unwrap(), kind.as_str());
+        assert_eq!(CoreErrorKind::from_wire(kind.as_str()), Some(*kind));
+    }
 }
 
 /// The new field is appended, so no existing key moves; the absent case is

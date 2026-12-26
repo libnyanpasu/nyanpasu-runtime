@@ -7,7 +7,7 @@ use anyhow::{Context, Result, ensure};
 use nyanpasu_core_metadata::{ClashCoreKind, CoreIdentity, Sha256Hex};
 use nyanpasu_utils::core::{ClashCoreType, CoreType};
 use parking_lot::Mutex;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use std::{
     collections::HashMap,
     fs::{self, File},
@@ -71,25 +71,7 @@ impl Slot {
     }
 }
 
-#[derive(
-    Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, strum::Display, strum::EnumString,
-)]
-#[serde(rename_all = "snake_case")]
-#[strum(serialize_all = "snake_case")]
-pub enum Anchor {
-    SignedManifest,
-    InstallDirectory,
-    AdminApproved,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Record {
-    pub core_type: CoreType,
-    pub binary_sha256: Sha256Hex,
-    pub version: String,
-    pub anchor: Anchor,
-}
+use nyanpasu_ipc::api::core::ingest::{IngestSource as Anchor, Record, Ticket};
 
 struct Candidate {
     staged: TempDir,
@@ -99,14 +81,9 @@ struct Candidate {
     checked: bool,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct Ticket {
-    pub transaction: Uuid,
-    pub record: Record,
-}
-
 #[derive(Clone)]
 pub struct Store {
+    pub(crate) uploads: Arc<tokio::sync::Semaphore>,
     data: PathBuf,
     install: PathBuf,
     allow_unanchored: bool,
@@ -151,6 +128,7 @@ impl Store {
             data,
             install,
             allow_unanchored,
+            uploads: Arc::new(tokio::sync::Semaphore::new(2)),
             pending: Default::default(),
         }
     }
