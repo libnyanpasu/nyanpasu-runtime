@@ -53,8 +53,13 @@ pub struct CoreIdentity(String);
 impl CoreIdentity {
     pub fn from_banner(kind: ClashCoreKind, alpha: bool, banner: &str) -> Option<Self> {
         use strum::EnumProperty;
-        let rest = banner.strip_prefix(kind.get_str("Banner")?)?;
-        let token = rest.split_ascii_whitespace().next()?;
+        let mut words = banner.lines().next()?.split_whitespace();
+        for word in kind.get_str("Banner")?.split_whitespace() {
+            if words.next()? != word {
+                return None;
+            }
+        }
+        let token = words.next()?;
         if alpha && kind == ClashCoreKind::Meow {
             let version = Version::parse(token).ok()?;
             if version.pre.as_str() != "alpha" {
@@ -67,19 +72,19 @@ impl CoreIdentity {
 
     pub fn from_tag(kind: ClashCoreKind, alpha: bool, tag: &str) -> Option<Self> {
         if !alpha {
-            let mut version = Version::parse(tag.strip_prefix('v').unwrap_or(tag)).ok()?;
+            let version = Version::parse(tag.strip_prefix('v').unwrap_or(tag)).ok()?;
             if !version.pre.is_empty() {
                 return None;
             }
-            version.build = semver::BuildMetadata::EMPTY;
             return Some(Self(version.to_string()));
         }
+        let version;
         let commit = if kind == ClashCoreKind::ClashRust {
-            let version = Version::parse(tag).ok()?;
+            version = Version::parse(tag).ok()?;
             if version.pre.as_str() != "alpha" {
                 return None;
             }
-            tag.split_once("+sha.")?.1
+            version.build.as_str().strip_prefix("sha.")?
         } else {
             tag.strip_prefix("alpha-")?
         };
@@ -109,6 +114,38 @@ mod tests {
             "g".repeat(64),
         ] {
             assert!(serde_json::from_value::<Sha256Hex>(bad.into()).is_err());
+        }
+    }
+
+    #[test]
+    fn identity_preserves_build_and_checks_the_entire_commit() {
+        use ClashCoreKind::*;
+        assert_eq!(
+            CoreIdentity::from_banner(Mihomo, false, "Mihomo Meta v1.2.3+Build.1")
+                .unwrap()
+                .version(),
+            "1.2.3+Build.1"
+        );
+        assert!(CoreIdentity::from_banner(Mihomo, false, "Mihomo Meta\n1.2.3").is_none());
+        for (kind, prefix) in [
+            (ClashRust, "0.1.0-alpha+sha."),
+            (Meow, "alpha-"),
+            (Mihomo, "alpha-"),
+        ] {
+            for len in [6, 7, 40, 41] {
+                let tag = format!("{prefix}{}", "A".repeat(len));
+                assert_eq!(
+                    CoreIdentity::from_tag(kind, true, &tag).map(|id| id.0),
+                    matches!(len, 7 | 40).then(|| tag.to_lowercase())
+                );
+            }
+        }
+        for tag in [
+            "v0.1.0-alpha+sha.1234567",
+            "01.1.0-alpha+sha.1234567",
+            "0.1.0-alpha+sha.1234567.x",
+        ] {
+            assert!(CoreIdentity::from_tag(ClashRust, true, tag).is_none());
         }
     }
 
