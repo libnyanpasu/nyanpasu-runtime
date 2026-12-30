@@ -20,6 +20,7 @@ mod tests;
 
 #[derive(Clone)]
 pub struct AppState {
+    pub store: crate::core_store::Store,
     pub core_manager: CoreManager,
     pub hub: EventHub,
     pub runtime: Arc<RuntimeInfos>,

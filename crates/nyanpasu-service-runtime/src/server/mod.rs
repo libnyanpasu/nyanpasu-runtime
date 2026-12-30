@@ -23,9 +23,10 @@ use tracing_attributes::instrument;
 
 const SERVER_DRAIN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 
-#[instrument(skip(runtime))]
+#[instrument(skip(runtime, store))]
 pub async fn run(
     runtime: RuntimeInfos,
+    store: crate::core_store::Store,
     local_ipc_policy: LocalIpcPolicy,
     token: CancellationToken,
     #[cfg(windows)] sids: &[&str],
@@ -102,6 +103,7 @@ pub async fn run(
     .await?;
 
     let state = AppState {
+        store,
         core_manager: core_manager.clone(),
         hub,
         runtime: Arc::new(runtime),
