@@ -72,13 +72,18 @@ mod windows_pipe_busy;
 async fn viewer_protocol_roundtrips_over_local_transport() {
     use nyanpasu_ipc::{
         api::{
-            contract::{LogClose, LogFiles, LogOpen, LogQuery},
+            contract::{CoreLogFiles, LogClose, LogFiles, LogOpen, LogQuery},
             log::OwnedLogRequest,
         },
         server::RegisterOperation,
     };
     use nyanpasu_logging::*;
     let router = Router::new()
+        .register(CoreLogFiles, || async {
+            Json(RBuilder::success(Err::<Vec<LogFileInfo>, _>(
+                LogError::Unavailable,
+            )))
+        })
         .register(LogFiles, || async {
             Json(RBuilder::success(Ok::<_, LogError>(
                 Vec::<LogFileInfo>::new(),
@@ -116,6 +121,8 @@ async fn viewer_protocol_roundtrips_over_local_transport() {
         return;
     };
     let client = Client::new(&name).unwrap();
+    let process = client.call::<CoreLogFiles>(None).await.unwrap();
+    assert_eq!(process.data.unwrap().unwrap_err(), LogError::Unavailable);
     assert!(client.log_files().await.unwrap().unwrap().is_empty());
     let session = client
         .open_logs(&OwnedLogRequest {
