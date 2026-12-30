@@ -73,10 +73,9 @@ pub async fn server_inner(
     tracing::info!("suggested service data dir: {:?}", service_data_dir);
     tracing::info!("suggested service config dir: {:?}", service_config_dir);
 
-    if !service_data_dir.exists() {
+    #[cfg(not(windows))]
+    {
         std::fs::create_dir_all(&service_data_dir)?;
-    }
-    if !service_config_dir.exists() {
         std::fs::create_dir_all(&service_config_dir)?;
     }
 
