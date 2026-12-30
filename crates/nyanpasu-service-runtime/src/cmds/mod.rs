@@ -354,16 +354,9 @@ mod tests {
         &[
             "nyanpasu-service",
             "rpc",
-            "start-core",
-            "--core-type",
-            "mihomo",
-            "--config-file",
-            "config.yaml",
-        ],
-        &[
-            "nyanpasu-service",
-            "rpc",
             "check-config",
+            "--binary-sha256",
+            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
             "--core-type",
             "mihomo",
             "--config-file",

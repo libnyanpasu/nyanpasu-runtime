@@ -339,8 +339,12 @@ impl Instance {
         } else {
             supervisor
         };
-        let supervisor = if shared.native_store.is_some() || shared.host_tun.is_some() {
+        let supervisor = {
             let shared = shared.clone();
+            let core = spec.core.clone();
+            // The preparation hook returns before spawn. Keep the lease in
+            // the hook itself through launch and the lifetime of this run.
+            let lease = parking_lot::Mutex::new(None);
             supervisor.before_spawn(move || {
                 if let Some(store) = &shared.native_store {
                     *shared.persistence_error.lock() = None;
@@ -348,13 +352,14 @@ impl Instance {
                         .prepare_spawn()
                         .map_err(|error| ProcessError::Engine(error.to_string()))?;
                 }
+                *lease.lock() = core
+                    .acquire()
+                    .map_err(|error| ProcessError::Engine(error.to_string()))?;
                 if let Some(tun) = &shared.host_tun {
                     tun.set_inheritable(true);
                 }
                 Ok(())
             })
-        } else {
-            supervisor
         };
         let supervisor = match supervisor.spawn().await {
             Ok(supervisor) => {

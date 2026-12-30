@@ -4,7 +4,15 @@ use clap::{
     Subcommand,
     builder::{PossibleValuesParser, TypedValueParser},
 };
-use nyanpasu_ipc::{api::network::set_dns::NetworkSetDnsReq, client::shortcuts::Client};
+use nyanpasu_ipc::{
+    api::{
+        core::v2::{
+            CoreCommandInfo, CoreOperationReq, CoreSubmitReq, OperationOutputInfo, OperationPhase,
+        },
+        network::set_dns::NetworkSetDnsReq,
+    },
+    client::shortcuts::Client,
+};
 use nyanpasu_utils::core::CoreType;
 
 fn core_type_parser() -> impl TypedValueParser<Value = CoreType> {
@@ -20,20 +28,12 @@ fn core_type_parser() -> impl TypedValueParser<Value = CoreType> {
 
 #[derive(Debug, Subcommand)]
 pub enum RpcCommand {
-    /// Start specific core with the given config file
-    StartCore {
-        /// The core type to start
-        #[arg(long, value_parser = core_type_parser())]
-        core_type: CoreType,
-
-        /// The path to the core config fileW
-        #[clap(long)]
-        config_file: std::path::PathBuf,
-    },
     /// Stop the running core
     StopCore,
     /// Dry-run a config against a core binary without touching the running core
     CheckConfig {
+        #[clap(long)]
+        binary_sha256: nyanpasu_core_metadata::Sha256Hex,
         /// The core type to check the config against
         #[arg(long, value_parser = core_type_parser())]
         core_type: CoreType,
@@ -49,36 +49,19 @@ pub enum RpcCommand {
 }
 
 pub async fn rpc(commands: RpcCommand) -> Result<(), crate::cmds::CommandError> {
-    // let client = Client::new().await?;
     match commands {
-        RpcCommand::StartCore {
-            core_type,
-            config_file,
-        } => {
-            let client = Client::service_default();
-
-            let payload = nyanpasu_ipc::api::core::start::CoreStartReq {
-                core_type: Cow::Borrowed(&core_type),
-                config_file: Cow::Borrowed(&config_file),
-            };
-            client
-                .start_core(&payload)
-                .await
-                .map_err(|e| crate::cmds::CommandError::Other(e.into()))?;
-        }
         RpcCommand::StopCore => {
-            let client = Client::service_default();
-            client
-                .stop_core()
-                .await
-                .map_err(|e| crate::cmds::CommandError::Other(e.into()))?;
+            stop_core(Client::service_default()).await?;
         }
         RpcCommand::CheckConfig {
+            binary_sha256,
             core_type,
             config_file,
         } => {
             let client = Client::service_default();
             let payload = nyanpasu_ipc::api::core::check::CoreCheckReq {
+                binary_sha256,
+                transaction: None,
                 core_type: Cow::Borrowed(&core_type),
                 config_file: Cow::Borrowed(&config_file),
             };
@@ -109,6 +92,36 @@ pub async fn rpc(commands: RpcCommand) -> Result<(), crate::cmds::CommandError> 
                 .map_err(|e| crate::cmds::CommandError::Other(e.into()))?;
         }
     }
+    Ok(())
+}
+
+async fn stop_core(client: &Client) -> anyhow::Result<()> {
+    let id = nyanpasu_core_manager::OperationId::generate().to_string();
+    let mut operation = client
+        .submit_core(&CoreSubmitReq {
+            operation_id: Cow::Borrowed(&id),
+            command: CoreCommandInfo::Stop,
+        })
+        .await?;
+    while matches!(
+        operation.phase,
+        OperationPhase::Queued | OperationPhase::Running
+    ) {
+        operation = client
+            .core_operation(&CoreOperationReq {
+                operation_id: Cow::Borrowed(&id),
+                wait_ms: Some(30_000),
+            })
+            .await?;
+    }
+    if let Some(error) = operation.error {
+        anyhow::bail!("{}", error.message);
+    }
+    anyhow::ensure!(
+        operation.phase == OperationPhase::Succeeded
+            && operation.output == Some(OperationOutputInfo::Stopped),
+        "unexpected result for stop operation {id}"
+    );
     Ok(())
 }
 
