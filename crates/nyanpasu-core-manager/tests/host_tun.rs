@@ -370,17 +370,19 @@ async fn failed_switch_rolls_back_and_restores_the_previous_device() {
 #[tokio::test]
 async fn a_core_that_dies_for_good_closes_the_device_without_a_transaction() {
     let host = Host::new().await;
-    let state_file = host.dir.join("crashes.txt").as_str().replace('\\', "/");
-    let mut spec = host.spec(&format!(
-        "tun: {{enable: true}}\n\
-         x-fake-core:\n  crash-after-ms: 200\n  crash-times: 1\n  state-file: '{state_file}'"
-    ));
+    let mut spec = host.spec("tun: {enable: true}");
     spec.options.restart_policy = RestartPolicy::Never;
 
-    let closed = host.tun.closed.notified();
     host.manager.reconcile(spec, None).await.unwrap();
     assert!(host.is_open());
+    let CoreState::Running { pid, .. } = host.manager.status().state else {
+        panic!("core is not running")
+    };
 
+    let closed = host.tun.closed.notified();
+    nyanpasu_utils::os::kill_pid::<String>(pid, None)
+        .await
+        .unwrap();
     tokio::time::timeout(Duration::from_secs(10), closed)
         .await
         .expect("the host TUN device closes when the core dies for good");

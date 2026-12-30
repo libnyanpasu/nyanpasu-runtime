@@ -742,6 +742,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "ct-codecs"
+version = "1.1.8"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8fd9f3db6f2cfef61c10613071955154ffdc9e515daebff26de4b54e35038fdd"
+
+[[package]]
 name = "ctrlc"
 version = "3.5.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1437,6 +1443,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2304e00983f87ffb38b55b444b5e3b60a884b5d30c0fca7d82fe33449bbe55ea"
 
 [[package]]
+name = "hex"
+version = "0.4.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7f24254aa9a54b5c858eaee2f5bccdb46aaf0e486a595ed5fd8f86ba55232a70"
+
+[[package]]
 name = "home"
 version = "0.5.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1988,6 +2000,67 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "112b39cec0b298b6c1999fee3e31427f74f676e4cb9879ed1a121b43661a4154"
 
 [[package]]
+name = "manifest-core"
+version = "0.1.0"
+source = "git+https://github.com/libnyanpasu/resources-manifest.git?rev=94bef8d335abad4ebb0fda861fac2cefc47c047f#94bef8d335abad4ebb0fda861fac2cefc47c047f"
+dependencies = [
+ "manifest-metadata",
+ "manifest-parser",
+ "serde",
+ "serde_json",
+ "snafu",
+ "specta",
+ "strum",
+ "url",
+]
+
+[[package]]
+name = "manifest-metadata"
+version = "0.1.0"
+source = "git+https://github.com/libnyanpasu/resources-manifest.git?rev=94bef8d335abad4ebb0fda861fac2cefc47c047f#94bef8d335abad4ebb0fda861fac2cefc47c047f"
+dependencies = [
+ "indexmap",
+ "manifest-parser",
+ "schemars",
+ "serde",
+ "serde_json",
+ "snafu",
+ "specta",
+ "strum",
+]
+
+[[package]]
+name = "manifest-parser"
+version = "0.1.0"
+source = "git+https://github.com/libnyanpasu/resources-manifest.git?rev=94bef8d335abad4ebb0fda861fac2cefc47c047f#94bef8d335abad4ebb0fda861fac2cefc47c047f"
+dependencies = [
+ "base64",
+ "percent-encoding",
+ "regex",
+ "schemars",
+ "serde",
+ "serde_json",
+ "snafu",
+ "specta",
+ "strum",
+ "tl",
+]
+
+[[package]]
+name = "manifest-signature"
+version = "0.1.0"
+source = "git+https://github.com/libnyanpasu/resources-manifest.git?rev=94bef8d335abad4ebb0fda861fac2cefc47c047f#94bef8d335abad4ebb0fda861fac2cefc47c047f"
+dependencies = [
+ "ct-codecs",
+ "minisign-verify",
+ "serde",
+ "serde_json",
+ "snafu",
+ "specta",
+ "strum",
+]
+
+[[package]]
 name = "matchers"
 version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2019,6 +2092,12 @@ name = "minimal-lexical"
 version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "68354c5c6bd36d73ff3feceb05efa59b6acb7626617f4962be322a825e61f79a"
+
+[[package]]
+name = "minisign-verify"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "beec7eed7f5c4e28fcd0d431e33deda1cc005573e05cf652d00039e7a8877075"
 
 [[package]]
 name = "miniz_oxide"
@@ -2169,13 +2248,14 @@ dependencies = [
 name = "nyanpasu-core-metadata"
 version = "1.0.5"
 dependencies = [
- "constcat",
  "enumset",
+ "hex",
  "schemars",
  "semver",
  "serde",
  "serde_json",
  "specta",
+ "strum",
 ]
 
 [[package]]
@@ -2309,6 +2389,9 @@ dependencies = [
  "futures-util",
  "jiff",
  "libc",
+ "manifest-core",
+ "manifest-metadata",
+ "manifest-signature",
  "nyanpasu-core-manager",
  "nyanpasu-ipc",
  "nyanpasu-logging",
@@ -3250,6 +3333,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "687274d293b6cdc6e73e0fee520bf2049650090d7164f87672d212a3c530cf4a"
 dependencies = [
  "dyn-clone",
+ "indexmap",
  "ref-cast",
  "schemars_derive",
  "serde",
@@ -3354,6 +3438,7 @@ version = "1.0.151"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c841b55ecdae098c80dcae9cf767f6f8a0c2cdb3416bbef72181df4d0fe73f14"
 dependencies = [
+ "indexmap",
  "itoa",
  "memchr",
  "serde",
@@ -3519,6 +3604,27 @@ name = "smallvec"
 version = "1.15.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8ed6a63f02c8539c91a8685a86f4099661ba3da017932f6ebbea6de3f0fa7c90"
+
+[[package]]
+name = "snafu"
+version = "0.8.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6e84b3f4eacbf3a1ce05eac6763b4d629d60cbc94d632e4092c54ade71f1e1a2"
+dependencies = [
+ "snafu-derive",
+]
+
+[[package]]
+name = "snafu-derive"
+version = "0.8.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c1c97747dbf44bb1ca44a561ece23508e99cb592e862f22222dcf42f51d1e451"
+dependencies = [
+ "heck",
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+]
 
 [[package]]
 name = "socket2"
@@ -3875,6 +3981,12 @@ name = "tinyvec_macros"
 version = "0.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1f3ccbac311fea05f86f61904b462b55fb3df8837a366dfc601a0161d0532f20"
+
+[[package]]
+name = "tl"
+version = "0.7.8"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b130bd8a58c163224b44e217b4239ca7b927d82bf6cc2fea1fc561d15056e3f7"
 
 [[package]]
 name = "tokio"
