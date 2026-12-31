@@ -56,6 +56,35 @@ pub trait IpcOperation {
 /// The response envelope of `Op`, as it is decoded by the client.
 pub type OpResponse<Op> = R<'static, <Op as IpcOperation>::Data>;
 
+pub struct CoreLogFiles;
+impl IpcOperation for CoreLogFiles {
+    const METHOD: Method = Method::GET;
+    const PATH: &'static str = super::log::CORE_LOG_FILES_ENDPOINT;
+    type Req<'a> = ();
+    type Data = nyanpasu_logging::LogResult<Vec<nyanpasu_logging::LogFileInfo>>;
+}
+pub struct CoreLogOpen;
+impl IpcOperation for CoreLogOpen {
+    const METHOD: Method = Method::POST;
+    const PATH: &'static str = super::log::CORE_LOG_OPEN_ENDPOINT;
+    type Req<'a> = super::log::OwnedLogRequest<nyanpasu_logging::OpenLogs>;
+    type Data = nyanpasu_logging::LogResult<nyanpasu_logging::LogSession>;
+}
+pub struct CoreLogQuery;
+impl IpcOperation for CoreLogQuery {
+    const METHOD: Method = Method::POST;
+    const PATH: &'static str = super::log::CORE_LOG_QUERY_ENDPOINT;
+    type Req<'a> = super::log::OwnedLogRequest<nyanpasu_logging::QueryLogs>;
+    type Data = nyanpasu_logging::LogResult<nyanpasu_logging::LogPage>;
+}
+pub struct CoreLogClose;
+impl IpcOperation for CoreLogClose {
+    const METHOD: Method = Method::POST;
+    const PATH: &'static str = super::log::CORE_LOG_CLOSE_ENDPOINT;
+    type Req<'a> = super::log::OwnedLogRequest<String>;
+    type Data = nyanpasu_logging::LogResult<()>;
+}
+
 pub struct LogFiles;
 impl IpcOperation for LogFiles {
     const METHOD: Method = Method::GET;

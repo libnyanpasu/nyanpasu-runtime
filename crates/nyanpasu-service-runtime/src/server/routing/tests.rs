@@ -68,6 +68,14 @@ impl TestEnv {
                 runtime.service_data_dir.clone(),
                 runtime.nyanpasu_app_dir.clone(),
             ),
+            core_logs: nyanpasu_logging::LogsClient::start(
+                Arc::new(nyanpasu_logging::FsLogFiles::core_process(
+                    core_manager.core_log_dir().unwrap(),
+                )),
+                Arc::new(nyanpasu_logging::MonotonicClock::default()),
+            )
+            .await
+            .unwrap(),
             core_manager,
             hub: EventHub::new(),
             runtime,
@@ -90,6 +98,107 @@ impl TestEnv {
 async fn body_of<T: DeserializeOwned>(response: Response) -> T {
     let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
     serde_json::from_slice(&body).unwrap()
+}
+
+#[tokio::test]
+async fn process_sessions_preserve_gaps_and_incremental_offsets() {
+    use nyanpasu_ipc::api::log::{
+        CORE_LOG_CLOSE_ENDPOINT, CORE_LOG_FILES_ENDPOINT, CORE_LOG_OPEN_ENDPOINT,
+        CORE_LOG_QUERY_ENDPOINT, LOG_QUERY_ENDPOINT,
+    };
+    use nyanpasu_logging::{Level, LogError, LogFileInfo, LogPage, LogResult, LogSession};
+    use serde_json::json;
+    use std::io::Write;
+
+    let env = TestEnv::new().await;
+    let dir = env.state.core_manager.core_log_dir().unwrap();
+    let mut file = std::fs::File::create(dir.join("core-000099.jsonl")).unwrap();
+    writeln!(file,"{}",json!({"t":"log","at":100,"level":"fatal","epoch":4,"kind":"mihomo","stream":"stderr","message":"panic\nstack","target":"app","truncated":true})).unwrap();
+    write!(file, "{{\"t\":\"gap\",").unwrap();
+    let app = create_router(env.state.clone());
+    let files: R<'static, LogResult<Vec<LogFileInfo>>> = body_of(
+        app.clone()
+            .oneshot(
+                Request::get(CORE_LOG_FILES_ENDPOINT)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(files.data.unwrap().unwrap()[0].id, "core-000099.jsonl");
+    let post = |endpoint: &str, request: serde_json::Value| {
+        app.clone().oneshot(
+            Request::post(endpoint)
+                .header(CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({"owner":"window","request":request}).to_string(),
+                ))
+                .unwrap(),
+        )
+    };
+    let invalid: R<'static, LogResult<LogSession>> = body_of(
+        post(
+            CORE_LOG_OPEN_ENDPOINT,
+            json!({"request_id":"bad","file":"../core-000099.jsonl"}),
+        )
+        .await
+        .unwrap(),
+    )
+    .await;
+    assert_eq!(invalid.data.unwrap().unwrap_err(), LogError::FileGone);
+    let session: R<'static, LogResult<LogSession>> = body_of(
+        post(
+            CORE_LOG_OPEN_ENDPOINT,
+            json!({"request_id":"test","file":null}),
+        )
+        .await
+        .unwrap(),
+    )
+    .await;
+    let id = session.data.unwrap().unwrap().id;
+    let mut request = json!({"session":id,"filter":{"levels":[]},"direction":"latest","limit":10});
+    let foreign: R<'static, LogResult<LogPage>> =
+        body_of(post(LOG_QUERY_ENDPOINT, request.clone()).await.unwrap()).await;
+    assert_eq!(foreign.data.unwrap().unwrap_err(), LogError::SessionExpired);
+    let page = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        loop {
+            let page: R<'static, LogResult<LogPage>> = body_of(
+                post(CORE_LOG_QUERY_ENDPOINT, request.clone())
+                    .await
+                    .unwrap(),
+            )
+            .await;
+            let page = page.data.unwrap().unwrap();
+            if !page.building {
+                break page;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(page.rows.len(), 1);
+    let row = &page.rows[0];
+    assert_eq!(row.message, "panic\nstack");
+    assert_eq!(row.level, Level::Fatal);
+    assert_eq!(row.timestamp.as_deref(), Some("100"));
+    assert!(row.truncated && row.raw.contains("stderr"));
+    writeln!(file, "\"at\":101,\"dropped\":12}}").unwrap();
+    request["direction"] = json!("after");
+    request["cursor"] = json!(page.head);
+    let page: R<'static, LogResult<LogPage>> =
+        body_of(post(CORE_LOG_QUERY_ENDPOINT, request).await.unwrap()).await;
+    let rows = page.data.unwrap().unwrap().rows;
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].timestamp.as_deref(), Some("101"));
+    assert!(rows[0].raw.contains("\"dropped\":12"));
+    let closed: R<'static, LogResult<()>> =
+        body_of(post(CORE_LOG_CLOSE_ENDPOINT, json!(id)).await.unwrap()).await;
+    closed.data.unwrap().unwrap();
+    env.state.core_logs.shutdown().await.unwrap();
+    env.state.core_manager.shutdown().await;
 }
 
 #[tokio::test]
