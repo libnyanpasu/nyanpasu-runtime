@@ -524,7 +524,7 @@ checksum = "c8d4a3bb8b1e0c1050499d1815f5ab16d04f0959b233085fb31653fbfc9d98f9"
 
 [[package]]
 name = "clash-api"
-version = "2.0.0-rc.2"
+version = "2.0.0-rc.3"
 dependencies = [
  "axum",
  "backon",
@@ -2219,7 +2219,7 @@ dependencies = [
 
 [[package]]
 name = "nyanpasu-core-manager"
-version = "2.0.0-rc.2"
+version = "2.0.0-rc.3"
 dependencies = [
  "backon",
  "camino",
@@ -2250,7 +2250,7 @@ dependencies = [
 
 [[package]]
 name = "nyanpasu-core-metadata"
-version = "2.0.0-rc.2"
+version = "2.0.0-rc.3"
 dependencies = [
  "enumset",
  "hex",
@@ -2264,7 +2264,7 @@ dependencies = [
 
 [[package]]
 name = "nyanpasu-ipc"
-version = "3.0.0-rc.2"
+version = "3.0.0-rc.3"
 dependencies = [
  "anyhow",
  "axum",
@@ -2297,7 +2297,7 @@ dependencies = [
 
 [[package]]
 name = "nyanpasu-jobs"
-version = "1.0.0-rc.2"
+version = "1.0.0-rc.3"
 dependencies = [
  "croner",
  "futures-util",
@@ -2320,14 +2320,14 @@ dependencies = [
 
 [[package]]
 name = "nyanpasu-log-preview"
-version = "0.1.0"
+version = "0.1.1-rc.1"
 dependencies = [
  "crc32fast",
 ]
 
 [[package]]
 name = "nyanpasu-logging"
-version = "1.0.0-rc.2"
+version = "1.0.0-rc.3"
 dependencies = [
  "file-id",
  "foldhash 0.2.0",
@@ -2345,7 +2345,7 @@ dependencies = [
 
 [[package]]
 name = "nyanpasu-serde"
-version = "1.0.0-rc.2"
+version = "1.0.0-rc.3"
 dependencies = [
  "indexmap",
  "nyanpasu-serde-derive",
@@ -2355,7 +2355,7 @@ dependencies = [
 
 [[package]]
 name = "nyanpasu-serde-derive"
-version = "1.0.0-rc.2"
+version = "1.0.0-rc.3"
 dependencies = [
  "proc-macro-crate",
  "proc-macro2",
@@ -2366,7 +2366,7 @@ dependencies = [
 
 [[package]]
 name = "nyanpasu-service"
-version = "3.0.0-rc.2"
+version = "3.0.0-rc.3"
 dependencies = [
  "nyanpasu-service-runtime",
  "nyanpasu-utils",
@@ -2378,7 +2378,7 @@ dependencies = [
 
 [[package]]
 name = "nyanpasu-service-runtime"
-version = "3.0.0-rc.2"
+version = "3.0.0-rc.3"
 dependencies = [
  "ansi-str",
  "anyhow",
@@ -2480,7 +2480,7 @@ dependencies = [
 
 [[package]]
 name = "nyanpasu-windows-security"
-version = "1.0.0-rc.2"
+version = "1.0.0-rc.3"
 dependencies = [
  "anyhow",
  "tokio",
