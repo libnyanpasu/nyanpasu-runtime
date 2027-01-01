@@ -3,12 +3,6 @@
 version = 4
 
 [[package]]
-name = "Inflector"
-version = "0.11.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fe438c63458706e03479442743baae6c88256498e6431708f6dfc520a26515d3"
-
-[[package]]
 name = "addr2line"
 version = "0.25.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2012,7 +2006,7 @@ checksum = "112b39cec0b298b6c1999fee3e31427f74f676e4cb9879ed1a121b43661a4154"
 [[package]]
 name = "manifest-core"
 version = "0.1.0"
-source = "git+https://github.com/libnyanpasu/resources-manifest.git?rev=94bef8d335abad4ebb0fda861fac2cefc47c047f#94bef8d335abad4ebb0fda861fac2cefc47c047f"
+source = "git+https://github.com/libnyanpasu/resources-manifest.git?rev=bfca97e172270b5ed773a325ce0d53c38f5069c1#bfca97e172270b5ed773a325ce0d53c38f5069c1"
 dependencies = [
  "manifest-metadata",
  "manifest-parser",
@@ -2027,7 +2021,7 @@ dependencies = [
 [[package]]
 name = "manifest-metadata"
 version = "0.1.0"
-source = "git+https://github.com/libnyanpasu/resources-manifest.git?rev=94bef8d335abad4ebb0fda861fac2cefc47c047f#94bef8d335abad4ebb0fda861fac2cefc47c047f"
+source = "git+https://github.com/libnyanpasu/resources-manifest.git?rev=bfca97e172270b5ed773a325ce0d53c38f5069c1#bfca97e172270b5ed773a325ce0d53c38f5069c1"
 dependencies = [
  "indexmap",
  "manifest-parser",
@@ -2042,7 +2036,7 @@ dependencies = [
 [[package]]
 name = "manifest-parser"
 version = "0.1.0"
-source = "git+https://github.com/libnyanpasu/resources-manifest.git?rev=94bef8d335abad4ebb0fda861fac2cefc47c047f#94bef8d335abad4ebb0fda861fac2cefc47c047f"
+source = "git+https://github.com/libnyanpasu/resources-manifest.git?rev=bfca97e172270b5ed773a325ce0d53c38f5069c1#bfca97e172270b5ed773a325ce0d53c38f5069c1"
 dependencies = [
  "base64",
  "percent-encoding",
@@ -2059,7 +2053,7 @@ dependencies = [
 [[package]]
 name = "manifest-signature"
 version = "0.1.0"
-source = "git+https://github.com/libnyanpasu/resources-manifest.git?rev=94bef8d335abad4ebb0fda861fac2cefc47c047f#94bef8d335abad4ebb0fda861fac2cefc47c047f"
+source = "git+https://github.com/libnyanpasu/resources-manifest.git?rev=bfca97e172270b5ed773a325ce0d53c38f5069c1#bfca97e172270b5ed773a325ce0d53c38f5069c1"
 dependencies = [
  "ct-codecs",
  "minisign-verify",
@@ -2326,7 +2320,7 @@ dependencies = [
 
 [[package]]
 name = "nyanpasu-log-preview"
-version = "0.1.1-rc.1"
+version = "0.1.0"
 dependencies = [
  "crc32fast",
 ]
@@ -3670,9 +3664,9 @@ dependencies = [
 
 [[package]]
 name = "specta"
-version = "2.0.0-rc.28"
+version = "2.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3fa60a95f1bed059a9e9b1f4052dfa8fee47813c429223c8590b338f719ac12e"
+checksum = "7cb57d61f80110ade88b7d59744684d51ffa01689a6192c5282b8ed6ad79924b"
 dependencies = [
  "indexmap",
  "rustc_version",
@@ -3684,39 +3678,38 @@ dependencies = [
 
 [[package]]
 name = "specta-macros"
-version = "2.0.0-rc.28"
+version = "2.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7eeb2926ce0ef69a996fb8ad805c39936d47b6f02b327eca79cb207645ac8686"
+checksum = "b6ec1456d3962707ee94df10d89a5b4e8464a4649959acebd79f36e369ddbd38"
 dependencies = [
- "Inflector",
  "proc-macro2",
  "quote",
- "syn 2.0.119",
+ "syn 3.0.3",
 ]
 
 [[package]]
 name = "specta-serde"
-version = "0.0.15"
+version = "0.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "69fbb7f8846160cc2924352f5a3b199281742ea335b6b4328d886a44d398e417"
+checksum = "6f8d9b3a7b47dd78226871cc04398fb7a59911f566d39c9598d69a3c837950bf"
 dependencies = [
  "specta",
 ]
 
 [[package]]
 name = "specta-typescript"
-version = "0.0.15"
+version = "0.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b96519dc9b060d66e50b55ab10fb550bbf56c7576b9c9cca467d580a53cd473d"
+checksum = "0c639cf35a9a1d4897fa734651bc220812d4bf4c865b30d176ba3b5b12bac1ca"
 dependencies = [
  "specta",
 ]
 
 [[package]]
 name = "specta-util"
-version = "0.0.15"
+version = "0.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ed24b868f6dec27caa846d02ea7ba6568fea4676dc7ebf27f2ca407f6b787d05"
+checksum = "3ad13e5af96ae0645045f137a268988008ee66b8d1b983095db72f312958a753"
 dependencies = [
  "specta",
 ]
