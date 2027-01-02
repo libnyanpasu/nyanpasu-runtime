@@ -22,7 +22,7 @@ sha2 = "0.10"
 hex = "0.4"
 flate2 = "1"
 tar = "0.4"
-zip = { version = "0.6.6", default-features = false, features = ["deflate"] }
+zip = { version = "9.0.0", default-features = false, features = ["deflate"] }
 uuid = { version = "1", features = ["v4", "serde"] }
 strum.workspace = true
 tempfile = "3"
