@@ -113,7 +113,10 @@ junction = "1"
 [target."cfg(windows)".dependencies]
 nyanpasu-windows-security = { path = "../nyanpasu-windows-security" }
 check_elevation = "0.2.4"
-windows = { workspace = true, features = ["Win32_Storage_FileSystem"] }
+windows = { workspace = true, features = [
+  "Win32_Storage_FileSystem",
+  "Win32_System_Console",
+] }
 
 [features]
 deadlock_detection = [
