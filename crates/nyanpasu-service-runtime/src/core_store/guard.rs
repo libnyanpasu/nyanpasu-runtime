@@ -122,7 +122,7 @@ fn open(path: &Path, dir: bool, ancestor: bool, _install: bool) -> Result<File> 
     Ok(file)
 }
 
-pub(super) struct Directory {
+pub(crate) struct Directory {
     pub path: PathBuf,
     handles: Vec<File>,
     install: bool,
@@ -177,6 +177,13 @@ impl Directory {
         self.handles
             .push(open(&self.path, true, false, self.install)?);
         Ok(self)
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn verify_private(&self) -> Result<()> {
+        nyanpasu_windows_security::store::verify_private_directory(
+            self.handles.last().expect("opened directory"),
+        )
     }
 
     pub fn sync(&self) -> Result<()> {

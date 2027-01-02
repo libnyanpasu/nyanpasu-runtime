@@ -15,7 +15,7 @@ pub fn status(
     {
         Ok(macos::normalize_status(
             status,
-            macos::plist_path(label).exists(),
+            macos::plist_path(label).try_exists()?,
         ))
     }
 
@@ -23,6 +23,42 @@ pub fn status(
     {
         Ok(status)
     }
+}
+
+/// A manager command can return while the unit is still transitioning.
+/// Only its terminal state authorizes the next maintenance step.
+pub(crate) fn confirm(
+    manager: &dyn ServiceManager,
+    label: &ServiceLabel,
+    operation: &str,
+    complete: impl Fn(&ServiceStatus) -> bool,
+) -> std::io::Result<()> {
+    use std::time::{Duration, Instant};
+    let deadline = Instant::now()
+        + if cfg!(test) {
+            Duration::ZERO
+        } else {
+            Duration::from_secs(90)
+        };
+    loop {
+        let observed = status(manager, label)?;
+        if complete(&observed) {
+            return Ok(());
+        }
+        if Instant::now() >= deadline || observed == ServiceStatus::NotInstalled {
+            return Err(std::io::Error::other(format!(
+                "service {operation} failed, status: {observed:?}"
+            )));
+        }
+        std::thread::sleep(Duration::from_millis(250));
+    }
+}
+
+pub fn stop_and_confirm(manager: &dyn ServiceManager, label: &ServiceLabel) -> std::io::Result<()> {
+    stop(manager, label)?;
+    confirm(manager, label, "stop", |state| {
+        matches!(state, ServiceStatus::Stopped(_))
+    })
 }
 
 pub fn start(manager: &dyn ServiceManager, label: &ServiceLabel) -> std::io::Result<()> {

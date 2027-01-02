@@ -37,13 +37,29 @@ CLI subcommands:
 - `install` / `uninstall` / `start` / `stop` / `restart` — service control plane (requires elevation).
 - `server` — the actual service body, invoked by the service manager (SCM / systemd / launchd).
 - `status` — service status and health check (if running), supports `--json`.
-- `update` — self-update (`--check` works without elevation).
-- `rpc` — debug RPC shortcuts for `stop-core`, `check-config`, `inspect-logs` and `set-dns`.
+- `update` — align the installed service with this binary or `--from PATH`. Use `--check` for a read-only plan or `--force` for a clean reinstall.
+- `rpc` — debug RPC shortcuts for `stop-core` and `check-config`.
 
 Service v3 executes only confirmed copies under `<service_data>/cores`.
-Check `/status` for `version` and `core_compat_sha256`. The policy snapshot
-comes from [the application](https://github.com/libnyanpasu/clash-nyanpasu/blob/18ce3b7c757f41ecd83d6b7f54aaa6acdc3a6605/core-compat.json).
-The initial alpha allowlists are empty. Updates preserve the store and uninstall removes it.
+A replacement stops the managed service, resets its private storage (including
+cores, logs and configuration), installs the selected image and verifies the
+restarted process. Re-enroll the selected core before handing off control.
+Run maintenance from a separate copy outside service storage. On Linux a
+package-managed executable already in place is left intact. Retry `uninstall`
+after a cleanup failure even if the registration has already been removed.
+
+Pass `--user` (desktop SID on Windows) and, on Unix, `--nyanpasu-data-dir`.
+To replace the service registration after moving the app, supply all three
+`--nyanpasu-{app,config,data}-dir` paths and the desktop user. Windows SCM
+exit code 104 means the private directories failed validation.
+
+Check `status --json` for the manager state and `ipc_reachable`. A running
+service with unreachable IPC has `server: null`. When reachable, compare
+`server.version` in full, `server.build_id` (executable SHA-256) and
+`server.core_compat_sha256` (SHA-256 of the exact bytes of this repository's
+[service policy](core-compat.json)). The desktop rolling policy is independent.
+Direct imports require a protected installation. For user-writable, portable or
+development builds, submit the signed manifest and original release archive.
 
 1. Use `Client::ingest_core` to stream a signed static release or request a protected installation copy.
    The body contains a big-endian u32 header size, a format-1 JSON header, then the unmodified manifest,
@@ -69,7 +85,7 @@ An IPC bridge crate between the service and the client. It defines the local IPC
 
 Structure:
 
-- `api` — the protocol contract (`IpcOperation`), response envelope `R<'a, T>`, request/response bodies for core lifecycle (`/core/check` and `/v2/core/ingest|finish|current|submit|operation|status`), logs, `set_dns`, `status`, and a WebSocket event stream (`/ws/events`).
+- `api` — the protocol contract (`IpcOperation`), response envelope `R<'a, T>`, request/response bodies for core lifecycle (`/core/check` and `/v2/core/ingest|finish|current|submit|operation|status`), log sessions, `status`, and a WebSocket stream of `CoreStatusChanged` snapshots (`/ws/events`).
 - `client` (feature `client`) — a reqwest-based `Client` with shortcuts including `status()`, `ingest_core()` and `submit_core()`.
 - `server` (feature `server`) — a `create_server` fn to hold an axum server on the local transport.
 - `types` — wire status types (`CoreState`, `CoreInfos`, ...).
@@ -87,7 +103,7 @@ The whole runtime implementation behind the `nyanpasu-service` binary (its lib n
 
 - Entry point: `handler() -> ExitCode` — parses the CLI, dispatches subcommands, maps errors to exit codes.
 - `cmds/` — clap CLI definitions and subcommand implementations.
-- `server/` — the axum RPC server (`run()`): HTTP routing (core lifecycle, status, logs, network, ws events), `CoreManagerService` bridging to `nyanpasu-core-manager`, an `EventHub` broadcaster and an in-memory log buffer.
+- `server/` — the axum RPC server (`run()`): HTTP routing (core lifecycle, status, logs, network, ws events), `CoreManagerService` bridging to `nyanpasu-core-manager`, an `EventHub` broadcaster and file-backed log sessions.
 - `utils/` — service install/start/stop across platforms (macOS goes through `launchctl`), elevation checks, service data/runtime directories, Windows ACL helpers.
 - Features: `deadlock_detection`, `tracing` (console-subscriber), `debug` (both), `hardware-lock-elision`.
 

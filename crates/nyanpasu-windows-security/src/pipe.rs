@@ -31,7 +31,7 @@ impl PipeSecurity {
             crate::acl::generate_security_descriptor_with_permissions(&entries, None, None)?;
         let dacl = descriptor.split_once("D:").expect("generated DACL").1;
         Ok(Self {
-            sddl: format!("D:P{}", dacl.replace(";;GA;", ";;FA;")),
+            sddl: format!("D:{}", dacl.replace(";;GA;", ";;FA;")),
         })
     }
 

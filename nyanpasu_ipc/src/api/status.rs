@@ -179,6 +179,10 @@ pub struct RuntimeInfos<'a> {
 #[derive(Debug, Serialize, Deserialize, Clone)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct StatusResBody<'a> {
+    /// SHA-256 of the executable captured at server startup.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub build_id: Option<nyanpasu_core_metadata::Sha256Hex>,
+    /// Digest of the embedded service policy, independent of desktop rolling releases.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub core_compat_sha256: Option<nyanpasu_core_metadata::Sha256Hex>,
     pub version: Cow<'a, str>,

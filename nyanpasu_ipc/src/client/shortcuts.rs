@@ -10,14 +10,13 @@ use reqwest_websocket::Message;
 use crate::api::{
     self,
     contract::{
-        CoreCheck, CoreV2Operation, CoreV2Status, CoreV2Submit, LogsInspect, LogsRetrieve,
-        NetworkSetDns, NetworkTransparentProxyDiagnosticsQuery, NetworkTransparentProxyReconcile,
+        CoreCheck, CoreV2Operation, CoreV2Status, CoreV2Submit,
+        NetworkTransparentProxyDiagnosticsQuery, NetworkTransparentProxyReconcile,
         NetworkTransparentProxyStatusQuery, Status,
     },
     core::v2::{
         CORE_V2_OPERATION_ENDPOINT, CORE_V2_STATUS_ENDPOINT, CORE_V2_SUBMIT_ENDPOINT, OperationInfo,
     },
-    log::{LOGS_INSPECT_ENDPOINT, LOGS_RETRIEVE_ENDPOINT},
     status::STATUS_ENDPOINT,
     ws::events::{EVENT_URI, Event},
 };
@@ -130,31 +129,6 @@ impl Client {
             })
     }
 
-    pub async fn inspect_logs(&self) -> Result<api::log::LogsResBody<'static>> {
-        self.call::<LogsInspect>(None)
-            .await?
-            .data
-            .ok_or(ClientError::EmptyData {
-                operation: LOGS_INSPECT_ENDPOINT,
-            })
-    }
-
-    pub async fn retrieve_logs(&self) -> Result<api::log::LogsResBody<'static>> {
-        self.call::<LogsRetrieve>(None)
-            .await?
-            .data
-            .ok_or(ClientError::EmptyData {
-                operation: LOGS_RETRIEVE_ENDPOINT,
-            })
-    }
-
-    pub async fn set_dns(
-        &self,
-        payload: &api::network::set_dns::NetworkSetDnsReq<'_>,
-    ) -> Result<()> {
-        self.call::<NetworkSetDns>(Some(payload)).await.map(|_| ())
-    }
-
     pub async fn reconcile_transparent_proxy(
         &self,
         payload: &api::network::transparent_proxy::NetworkTransparentProxyRequest,
@@ -196,14 +170,7 @@ impl Client {
     ///
     /// Snapshot first: the service pushes one [`Event::CoreStatusChanged`] the
     /// moment the socket opens, one after every dropped-event recovery, and one
-    /// per manager transition — including the `Starting`/`Restarting`
-    /// transitions the two-valued [`Event::CoreStateChanged`] cannot express.
-    /// There is nothing to negotiate and no version parameter to pass; the
-    /// service ignores the query string.
-    ///
-    /// [`Event::CoreStateChanged`] keeps arriving alongside the snapshots, so a
-    /// consumer of both sees each transition twice. The snapshot is idempotent,
-    /// so the simplest correct handling is to let the last frame win.
+    /// per manager transition, including Starting and Restarting.
     pub async fn events(&self) -> Result<EventStream> {
         let response = self
             .get(EVENT_URI)

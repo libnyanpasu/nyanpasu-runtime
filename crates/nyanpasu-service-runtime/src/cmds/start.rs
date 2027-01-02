@@ -1,5 +1,3 @@
-use std::thread;
-
 use service_manager::{ServiceLabel, ServiceManager, ServiceStatus};
 
 use crate::consts::SERVICE_LABEL;
@@ -26,16 +24,9 @@ pub fn start_with(manager: &dyn ServiceManager) -> Result<(), CommandError> {
             return Err(CommandError::ServiceAlreadyRunning);
         }
     }
-    thread::sleep(std::time::Duration::from_secs(3));
-    // check if the service is running
-    let status = crate::utils::service::status(manager, &label)?;
-    if status != ServiceStatus::Running {
-        return Err(CommandError::Other(anyhow::anyhow!(
-            "service start failed, status: {:?}",
-            status
-        )));
-    }
-
+    crate::utils::service::confirm(manager, &label, "start", |state| {
+        *state == ServiceStatus::Running
+    })?;
     Ok(())
 }
 

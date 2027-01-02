@@ -24,6 +24,7 @@ pub enum ExitCode {
     ServiceAlreadyInstalled = 101,
     ServiceAlreadyStopped = 102,
     ServiceAlreadyRunning = 103,
+    InvalidStorage = 104,
     Other = 1,
 }
 

@@ -1,7 +1,7 @@
 //! The service is the sole writer. Only confirmed records survive a restart.
 mod archive;
 mod catalog;
-mod guard;
+pub(crate) mod guard;
 pub(crate) mod policy;
 
 use anyhow::{Context, Result, ensure};
@@ -25,7 +25,7 @@ use guard::{Directory, LockedBinary};
 use nyanpasu_core_metadata::CoreErrorKind;
 
 #[cfg(windows)]
-pub(crate) fn ensure_service_dirs() -> Result<()> {
+pub fn ensure_service_dirs() -> Result<()> {
     let data = crate::utils::dirs::service_data_dir();
     let config = crate::utils::dirs::service_config_dir();
     let program_data = data
@@ -33,10 +33,22 @@ pub(crate) fn ensure_service_dirs() -> Result<()> {
         .and_then(Path::parent)
         .context("missing ProgramData")?;
     for (name, expected) in [("data", data.as_path()), ("config", config.as_path())] {
-        let dir = Directory::ancestor(program_data)?
-            .child(crate::consts::APP_NAME, true)?
-            .child(name, true)?;
+        let root = Directory::ancestor(program_data)?.child(crate::consts::APP_NAME, false)?;
+        root.verify_private()?;
+        let dir = root.child(name, false)?;
+        dir.verify_private()?;
         ensure!(dir.path == expected, "unexpected service path");
+        if name == "data" {
+            for child in ["logs", "core-runtime"] {
+                match dir.path.join(child).symlink_metadata() {
+                    Ok(_) => {
+                        Directory::open(&dir.path)?.child(child, false)?;
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
+                    Err(e) => return Err(e.into()),
+                }
+            }
+        }
     }
     Ok(())
 }
@@ -188,20 +200,6 @@ impl Store {
         Ok(())
     }
 
-    pub(crate) fn clear(data: &Path) -> Result<()> {
-        if !data.try_exists()? {
-            return Ok(());
-        }
-        let parent = Self::new(data.to_owned(), PathBuf::new()).data_directory()?;
-        let path = data.join("cores");
-        if path.try_exists()? {
-            let store = parent.child("cores", false)?;
-            drop(store);
-            fs::remove_dir_all(path)?;
-        }
-        Ok(())
-    }
-
     pub fn current(&self, core: &CoreType) -> Result<Option<Record>> {
         let Some(record) = self.current_record(core)? else {
             return Ok(None);
@@ -262,8 +260,10 @@ impl Store {
                     hash
                 }
                 Anchor::InstallDirectory => {
-                    let install = Directory::install(&store.install)?;
-                    archive::copy(install.file(name)?, &mut out)?
+                    let binary = Directory::install(&store.install)
+                        .and_then(|install| install.file(name))
+                        .context(CoreErrorKind::UntrustedInstallDirectory)?;
+                    archive::copy(binary, &mut out)?
                 }
             };
             #[cfg(unix)]

@@ -1,15 +1,12 @@
-use std::{borrow::Cow, net::IpAddr};
+use std::borrow::Cow;
 
 use clap::{
     Subcommand,
     builder::{PossibleValuesParser, TypedValueParser},
 };
 use nyanpasu_ipc::{
-    api::{
-        core::v2::{
-            CoreCommandInfo, CoreOperationReq, CoreSubmitReq, OperationOutputInfo, OperationPhase,
-        },
-        network::set_dns::NetworkSetDnsReq,
+    api::core::v2::{
+        CoreCommandInfo, CoreOperationReq, CoreSubmitReq, OperationOutputInfo, OperationPhase,
     },
     client::shortcuts::Client,
 };
@@ -42,10 +39,6 @@ pub enum RpcCommand {
         #[clap(long)]
         config_file: std::path::PathBuf,
     },
-    /// Get the logs of the service
-    InspectLogs,
-    /// Set the dns servers
-    SetDns { dns_servers: Option<Vec<IpAddr>> },
 }
 
 pub async fn rpc(commands: RpcCommand) -> Result<(), crate::cmds::CommandError> {
@@ -67,27 +60,6 @@ pub async fn rpc(commands: RpcCommand) -> Result<(), crate::cmds::CommandError> 
             };
             client
                 .check_config(&payload)
-                .await
-                .map_err(|e| crate::cmds::CommandError::Other(e.into()))?;
-        }
-        RpcCommand::InspectLogs => {
-            let client = Client::service_default();
-            let logs = client
-                .inspect_logs()
-                .await
-                .map_err(|e| crate::cmds::CommandError::Other(e.into()))?;
-            for log in logs.logs {
-                println!("{}", log.trim_matches('\n'));
-            }
-        }
-        RpcCommand::SetDns { dns_servers } => {
-            let client = Client::service_default();
-            client
-                .set_dns(&NetworkSetDnsReq {
-                    dns_servers: dns_servers
-                        .as_ref()
-                        .map(|v| v.iter().map(Cow::Borrowed).collect()),
-                })
                 .await
                 .map_err(|e| crate::cmds::CommandError::Other(e.into()))?;
         }

@@ -1,200 +1,200 @@
-use std::path::PathBuf;
+use super::{
+    CommandError,
+    storage::{self, Image, image_digest},
+};
+use crate::{
+    consts::{APP_VERSION, SERVICE_LABEL},
+    core_store::policy,
+    utils,
+};
+use anyhow::{Result, ensure};
+use nyanpasu_core_metadata::Sha256Hex;
+use nyanpasu_ipc::{api::status::StatusResBody, client::shortcuts::Client};
+use service_manager::ServiceStatus;
+use std::{fs::File, path::PathBuf, time::Duration};
+use tokio::time::{sleep, timeout};
 
-use nyanpasu_ipc::client::shortcuts;
-use semver::Version;
-use tokio::task::spawn_blocking;
-
-use crate::consts::APP_VERSION;
-
-use super::CommandError;
+pub(crate) fn build_id() -> Result<Sha256Hex> {
+    #[cfg(target_os = "linux")]
+    let path = PathBuf::from("/proc/self/exe");
+    #[cfg(not(target_os = "linux"))]
+    let path = std::env::current_exe()?;
+    image_digest(&mut File::open(path)?)
+}
 
 #[derive(Debug, clap::Args)]
 pub struct UpdateCommand {
-    /// Report what an update would do and exit, without touching anything
-    #[clap(long, default_value = "false")]
+    /// Report the maintenance plan without making changes.
+    #[clap(long)]
     pub(super) check: bool,
-
-    /// Copy this binary over the installed service instead of the running one.
-    /// The version comparison still uses the running binary's version.
+    /// Reset and reinstall even if already aligned.
+    #[clap(long)]
+    force: bool,
+    /// Use this service executable as the exact target image.
     #[clap(long, value_name = "PATH")]
     from: Option<PathBuf>,
-
-    /// Bind native core data to this desktop user when upgrading an older installation
-    #[cfg(unix)]
-    #[clap(long, requires = "nyanpasu_data_dir")]
+    /// Desktop account (SID on Windows).
+    #[clap(long)]
+    #[cfg_attr(unix, clap(requires = "nyanpasu_data_dir"))]
     user: Option<String>,
-    /// The desktop data directory belonging to --user
-    #[cfg(unix)]
     #[clap(long, requires = "user")]
+    #[cfg_attr(windows, clap(requires = "nyanpasu_app_dir"))]
     nyanpasu_data_dir: Option<PathBuf>,
+    /// Supply all desktop paths to replace a stale service registration.
+    #[clap(long,requires_all=["nyanpasu_config_dir","nyanpasu_data_dir"])]
+    nyanpasu_app_dir: Option<PathBuf>,
+    #[clap(long, requires = "nyanpasu_app_dir")]
+    nyanpasu_config_dir: Option<PathBuf>,
+    #[clap(long, value_enum, requires = "nyanpasu_app_dir")]
+    local_ipc_policy: Option<super::LocalIpcPolicyArg>,
 }
 
-/// What `update` would do. Split out of [`update`] so the branch table can be
-/// tested without a service, a filesystem or an IPC endpoint.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum UpdatePlan {
-    /// No installed binary: copy the source into place, nothing to stop.
-    Seed,
-    /// The service is not answering: overwrite the binary where it lies.
-    ReplaceOffline,
-    /// The installed service is older: stop, overwrite, start again.
-    StopReplaceStart,
-    /// The binary is current, but the service must reload its owner binding.
-    Restart,
-    /// The installed service is not older than the source: do nothing.
-    UpToDate,
+/// For --from, a different image contains its own version and policy. Its
+/// digest binds both without executing an arbitrary candidate during --check.
+struct Target {
+    digest: Sha256Hex,
+    local: bool,
 }
 
-impl UpdatePlan {
-    /// The line `--check` prints.
-    fn summary(self) -> &'static str {
-        match self {
-            UpdatePlan::Seed => "would install: no service binary is present",
-            UpdatePlan::ReplaceOffline => "would replace: the service is not answering",
-            UpdatePlan::StopReplaceStart => {
-                "would update: stop the service, replace the binary, start it again"
+impl Target {
+    fn matches(&self, version: &str, policy: Option<Sha256Hex>, build: Option<Sha256Hex>) -> bool {
+        build == Some(self.digest)
+            && if self.local {
+                version == APP_VERSION && policy == Some(policy::digest())
+            } else {
+                semver::Version::parse(version).is_ok() && policy.is_some()
             }
-            UpdatePlan::Restart => "would restart: reload the native store owner binding",
-            UpdatePlan::UpToDate => {
-                "up to date: the installed service is not older than the running binary"
+    }
+
+    fn aligned(&self, server: &StatusResBody<'_>) -> bool {
+        self.matches(&server.version, server.core_compat_sha256, server.build_id)
+    }
+}
+
+async fn verify(target: &Target) -> Result<()> {
+    timeout(Duration::from_secs(20), async {
+        loop {
+            if let Ok(server) = Client::service_default().status().await {
+                ensure!(
+                    target.aligned(&server),
+                    "restarted service identity does not match the requested image"
+                );
+                return Ok(());
             }
+            sleep(Duration::from_millis(250)).await;
         }
-    }
-}
-
-fn plan_update(
-    binary_exists: bool,
-    source: &Version,
-    installed: Option<&Version>,
-    refresh_owner: bool,
-) -> UpdatePlan {
-    if !binary_exists {
-        return UpdatePlan::Seed;
-    }
-    match installed {
-        None => UpdatePlan::ReplaceOffline,
-        Some(installed) if source > installed => UpdatePlan::StopReplaceStart,
-        Some(_) if refresh_owner => UpdatePlan::Restart,
-        Some(_) => UpdatePlan::UpToDate,
-    }
-}
-
-/// The file a copy branch reads from: `--from` if given, else the running
-/// binary, resolved only at the moment of the copy.
-fn source_path(explicit: &Option<PathBuf>) -> Result<PathBuf, CommandError> {
-    match explicit {
-        Some(path) => Ok(path.clone()),
-        None => Ok(std::env::current_exe()?),
-    }
+    })
+    .await
+    .map_err(|_| anyhow::anyhow!("restarted service IPC did not become reachable"))?
 }
 
 pub async fn update(ctx: UpdateCommand) -> Result<(), CommandError> {
-    tracing::info!("Checking for updates...");
-    // `--from` is validated eagerly; the running binary is resolved lazily,
-    // immediately before a copy, exactly as the pre-S5 code did — the
-    // up-to-date branch must never touch current_exe().
-    let explicit_source = match ctx.from {
-        Some(from) => {
-            if !from.exists() {
-                return Err(CommandError::Other(anyhow::anyhow!(
-                    "update source does not exist: {}",
-                    from.display()
-                )));
-            }
-            Some(from)
-        }
-        None => None,
+    let label = SERVICE_LABEL.parse()?;
+    let manager = utils::get_service_manager()?;
+    let state = utils::service::status(manager.as_ref(), &label)?;
+    if state == ServiceStatus::NotInstalled {
+        return Err(CommandError::ServiceNotInstalled);
+    }
+    let source = match &ctx.from {
+        Some(path) => path.clone(),
+        None => std::env::current_exe()?,
     };
-    let service_data_dir = crate::utils::dirs::service_data_dir();
-    tracing::info!("Service data dir: {:?}", service_data_dir);
-    tracing::info!("Client version: {}", APP_VERSION);
-    let service_binary = crate::utils::dirs::service_binary_path();
-    let binary_exists = service_binary.exists();
-    let client_version = Version::parse(APP_VERSION).unwrap();
-    // Only ask the running service for its version when there is a binary to
-    // compare against — the pre-S5 code did not probe in that case either.
-    let installed = if binary_exists {
-        tracing::info!("Get server version...");
-        let client = shortcuts::Client::service_default();
-        client
-            .status()
-            .await
-            .ok()
-            .map(|status| Version::parse(&status.version).unwrap())
-    } else {
-        None
+    let image = Image::open(&source)?;
+    let target = Target {
+        digest: image.digest,
+        local: ctx.from.is_none() || image.digest == build_id()?,
     };
-    #[cfg(unix)]
-    let refresh_owner = ctx.user.is_some();
-    #[cfg(not(unix))]
-    let refresh_owner = false;
-    let plan = plan_update(
-        binary_exists,
-        &client_version,
-        installed.as_ref(),
-        refresh_owner,
-    );
-
-    if ctx.check {
-        let source = source_path(&explicit_source)?;
-        println!("service binary: {}", service_binary.display());
-        println!("update source: {}", source.display());
-        println!("comparison version (running binary): {APP_VERSION}");
-        match installed.as_ref() {
-            Some(installed) => println!("installed version: {installed}"),
-            None => println!("installed version: unknown (the service did not answer)"),
-        }
-        #[cfg(unix)]
-        if let (Some(user), Some(data)) = (&ctx.user, &ctx.nyanpasu_data_dir) {
-            println!("would bind native store owner: {user} ({})", data.display());
-        }
-        println!("{}", plan.summary());
+    let running = state == ServiceStatus::Running;
+    let aligned = running
+        && !ctx.force
+        && ctx.user.is_none()
+        && matches!(timeout(Duration::from_secs(3),Client::service_default().status()).await,Ok(Ok(server)) if target.aligned(&server))
+        && (ctx.check && !utils::must_check_elevation() || image.installed_matches());
+    if aligned {
+        println!("up to date: service identity matches");
         return Ok(());
     }
-
-    #[cfg(unix)]
-    if let (Some(user), Some(data)) = (&ctx.user, &ctx.nyanpasu_data_dir) {
-        crate::utils::native_store_owner::FsOwnerBindingStore::new(
-            crate::utils::dirs::service_config_dir(),
-            data,
-        )
-        .save(user)?;
+    if ctx.check {
+        println!(
+            "would reset service storage, install {} and verify after restart",
+            target.digest
+        );
+        return Ok(());
     }
-    match plan {
-        UpdatePlan::Seed => {
-            tracing::info!("Service binary not found, copying from current binary directly...");
-            tokio::fs::copy(source_path(&explicit_source)?, &service_binary).await?;
+    let binding = storage::binding(ctx.user.as_deref(), ctx.nyanpasu_data_dir.as_deref())?;
+    let registration = match (
+        ctx.user,
+        ctx.nyanpasu_data_dir,
+        ctx.nyanpasu_config_dir,
+        ctx.nyanpasu_app_dir,
+    ) {
+        (
+            Some(user),
+            Some(nyanpasu_data_dir),
+            Some(nyanpasu_config_dir),
+            Some(nyanpasu_app_dir),
+        ) => {
+            let registration = super::install::InstallCommand {
+                user,
+                nyanpasu_data_dir,
+                nyanpasu_config_dir,
+                nyanpasu_app_dir,
+                local_ipc_policy: ctx
+                    .local_ipc_policy
+                    .unwrap_or(super::LocalIpcPolicyArg::Disable),
+            };
+            registration.validate()?;
+            Some(registration)
         }
-        UpdatePlan::ReplaceOffline => {
-            tracing::info!("Server is stopped or not installed, replacing the binary directly...");
-            tokio::fs::copy(source_path(&explicit_source)?, &service_binary).await?;
+        _ => None,
+    };
+    tokio::task::spawn_blocking(move || -> Result<(), CommandError> {
+        // IPC failure says nothing about process lifetime. Re-read the manager
+        // immediately before touching storage, including for offline repairs.
+        match super::stop::stop() {
+            Ok(()) | Err(CommandError::ServiceAlreadyStopped) => (),
+            Err(e) => return Err(e),
         }
-        UpdatePlan::StopReplaceStart => {
-            tracing::info!("Client version is newer than server version, prepare updating...");
-            tracing::info!("Stopping the service before updating...");
-            spawn_blocking(super::stop::stop).await??; // stop the service before updating
-            tracing::info!("Copying the binary...");
-            tokio::fs::copy(source_path(&explicit_source)?, &service_binary).await?;
-            tracing::info!("Service binary updated, starting the service...");
-            spawn_blocking(super::start::start).await??; // start the service after updating
+        image.reset(binding)?;
+        if let Some(registration) = registration {
+            let manager = utils::get_service_manager()?;
+            super::uninstall::uninstall_with(manager.as_ref())?;
+            super::install::register(manager.as_ref(), registration)?;
         }
-        UpdatePlan::Restart => {
-            spawn_blocking(super::stop::stop).await??;
-            spawn_blocking(super::start::start).await??;
+        match super::start::start() {
+            Err(CommandError::ServiceAlreadyRunning) => Ok(()),
+            result => result,
         }
-        UpdatePlan::UpToDate => {
-            tracing::info!("Client version is the same as server version, no need to update.");
-        }
-    }
+    })
+    .await??;
+    verify(&target).await?;
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn version(raw: &str) -> Version {
-        Version::parse(raw).unwrap()
+    #[test]
+    fn alignment_requires_full_version_policy_and_image() {
+        let digest = Sha256Hex([4; 32]);
+        let target = Target {
+            digest,
+            local: true,
+        };
+        let policy = Some(policy::digest());
+        assert!(target.matches(APP_VERSION, policy, Some(digest)));
+        for version in [
+            "999.0.0",
+            "0.0.1",
+            "not-semver",
+            &format!("{APP_VERSION}+other"),
+        ] {
+            assert!(!target.matches(version, policy, Some(digest)));
+        }
+        assert!(!target.matches(APP_VERSION, None, Some(digest)));
+        assert!(!target.matches(APP_VERSION, Some(Sha256Hex([1; 32])), Some(digest)));
+        assert!(!target.matches(APP_VERSION, policy, None));
+        assert!(!target.matches(APP_VERSION, policy, Some(Sha256Hex([2; 32]))));
     }
 
     #[cfg(unix)]
@@ -226,51 +226,6 @@ mod tests {
                 args.push("--check");
             }
             assert!(Cli::try_parse_from(args).is_ok());
-        }
-    }
-
-    #[test]
-    fn the_update_plan_reproduces_the_legacy_branches() {
-        let source = version("1.4.5");
-        assert_eq!(plan_update(false, &source, None, false), UpdatePlan::Seed);
-        assert_eq!(
-            plan_update(false, &source, Some(&version("1.4.5")), false),
-            UpdatePlan::Seed
-        );
-        assert_eq!(
-            plan_update(true, &source, None, false),
-            UpdatePlan::ReplaceOffline
-        );
-        assert_eq!(
-            plan_update(true, &source, Some(&version("1.4.4")), false),
-            UpdatePlan::StopReplaceStart
-        );
-        assert_eq!(
-            plan_update(true, &source, Some(&version("1.4.5")), false),
-            UpdatePlan::UpToDate
-        );
-        assert_eq!(
-            plan_update(true, &source, Some(&version("1.5.0")), false),
-            UpdatePlan::UpToDate
-        );
-    }
-
-    #[test]
-    fn updating_the_owner_restarts_a_current_binary_without_downgrading_it() {
-        let source = version("1.4.5");
-        assert_eq!(plan_update(false, &source, None, true), UpdatePlan::Seed);
-        assert_eq!(
-            plan_update(true, &source, None, true),
-            UpdatePlan::ReplaceOffline
-        );
-        assert_eq!(
-            plan_update(true, &source, Some(&version("1.4.4")), true),
-            UpdatePlan::StopReplaceStart
-        );
-        for installed in [version("1.4.5"), version("1.5.0")] {
-            let plan = plan_update(true, &source, Some(&installed), true);
-            assert_eq!(plan, UpdatePlan::Restart);
-            assert!(plan.summary().contains("would restart"));
         }
     }
 }

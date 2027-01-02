@@ -9,8 +9,10 @@ mod server;
 mod start;
 mod status;
 mod stop;
+mod storage;
 mod uninstall;
 mod update;
+pub(crate) use update::build_id;
 
 // macOS routes start/stop through launchctl instead of the injected manager
 // (see utils::service), so the control-plane mock has nothing to observe there.
@@ -168,10 +170,7 @@ pub async fn process() -> Result<(), CommandError> {
     }
     // File logging can create the data directory before server startup.
     #[cfg(windows)]
-    if matches!(
-        cli.command,
-        Some(Commands::Install(_) | Commands::Server(_))
-    ) {
+    if matches!(cli.command, Some(Commands::Server(_))) {
         crate::core_store::ensure_service_dirs()?;
     }
     // Keep status stdout machine-readable even when IPC probes warn.
@@ -291,8 +290,7 @@ mod tests {
 
     use super::*;
 
-    /// Every invocation that worked before S5. If one of these stops parsing,
-    /// the change is breaking and must be reverted, not "fixed" here.
+    /// Supported legacy invocations, excluding retired DNS and log shortcuts.
     const LEGACY_INVOCATIONS: &[&[&str]] = &[
         &[
             "nyanpasu-service",
@@ -346,9 +344,6 @@ mod tests {
         ],
         &["nyanpasu-service", "update"],
         &["nyanpasu-service", "rpc", "stop-core"],
-        &["nyanpasu-service", "rpc", "inspect-logs"],
-        &["nyanpasu-service", "rpc", "set-dns"],
-        &["nyanpasu-service", "rpc", "set-dns", "1.1.1.1", "8.8.8.8"],
         &["nyanpasu-service", "-V"],
         &["nyanpasu-service", "--verbose"],
         &["nyanpasu-service", "-v"],
@@ -359,6 +354,19 @@ mod tests {
     const NEW_INVOCATIONS: &[&[&str]] = &[
         &["nyanpasu-service", "status", "--exit-code"],
         &["nyanpasu-service", "update", "--check"],
+        &[
+            "nyanpasu-service",
+            "update",
+            "--force",
+            "--user",
+            "alice",
+            "--nyanpasu-data-dir",
+            "data",
+            "--nyanpasu-config-dir",
+            "config",
+            "--nyanpasu-app-dir",
+            "app",
+        ],
         &["nyanpasu-service", "update", "--from", "candidate.exe"],
         &["nyanpasu-service", "completions", "bash"],
         &["nyanpasu-service", "completions", "zsh"],
@@ -421,6 +429,13 @@ mod tests {
         for argv in LEGACY_INVOCATIONS {
             Cli::try_parse_from(*argv)
                 .unwrap_or_else(|err| panic!("{argv:?} no longer parses:\n{err}"));
+        }
+    }
+
+    #[test]
+    fn retired_shortcuts_are_not_advertised() {
+        for name in ["set-dns", "inspect-logs"] {
+            assert!(Cli::try_parse_from(["nyanpasu-service", "rpc", name]).is_err());
         }
     }
 

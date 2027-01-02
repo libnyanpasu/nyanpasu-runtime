@@ -150,8 +150,10 @@ impl ServiceManager for LaunchdServiceManager {
         let plist_path = self.get_plist_path(ctx.label.to_qualified_name());
         // Service might already be removed (if it has "KeepAlive")
         let _ = wrap_output(launchctl("remove", ctx.label.to_qualified_name().as_str())?);
-        let _ = std::fs::remove_file(plist_path);
-        Ok(())
+        match std::fs::remove_file(plist_path) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+            result => result,
+        }
     }
 
     fn start(&self, ctx: ServiceStartCtx) -> io::Result<()> {

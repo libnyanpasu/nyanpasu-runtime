@@ -55,7 +55,7 @@ pub(super) fn match_payload(
     signature: &[u8],
     file: &mut File,
 ) -> Result<Plan> {
-    let manifest = verify(raw, signature)?;
+    let manifest = verify(raw, signature).context(super::CoreErrorKind::InvalidSignedManifest)?;
     let mut small = Sha256::new();
     let mut large = Sha512::new();
     let mut buf = [0; 65536];
@@ -73,7 +73,7 @@ pub(super) fn match_payload(
         format!("sha256:{}", hex::encode(small.finalize())),
         format!("sha512:{}", hex::encode(large.finalize())),
     ];
-    find(&manifest, slot, platform()?, &digests)
+    find(&manifest, slot, platform()?, &digests).context(super::CoreErrorKind::UnsignedArchive)
 }
 
 fn find(

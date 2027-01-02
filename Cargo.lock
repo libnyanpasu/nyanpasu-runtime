@@ -368,12 +368,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "bounded-vec-deque"
-version = "0.1.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2225b558afc76c596898f5f1b3fc35cfce0eb1b13635cbd7d1b2a7177dc10ccd"
-
-[[package]]
 name = "bumpalo"
 version = "3.20.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1891,6 +1885,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "junction"
+version = "1.4.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8cfc352a66ba903c23239ef51e809508b6fc2b0f90e3476ac7a9ff47e863ae95"
+dependencies = [
+ "scopeguard",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "kill_tree"
 version = "0.2.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2320,7 +2324,7 @@ dependencies = [
 
 [[package]]
 name = "nyanpasu-log-preview"
-version = "0.1.1-rc.1"
+version = "0.1.0"
 dependencies = [
  "crc32fast",
 ]
@@ -2383,7 +2387,6 @@ dependencies = [
  "ansi-str",
  "anyhow",
  "axum",
- "bounded-vec-deque",
  "camino",
  "check_elevation",
  "clap",
@@ -2397,6 +2400,7 @@ dependencies = [
  "futures-util",
  "hex",
  "jiff",
+ "junction",
  "libc",
  "manifest-core",
  "manifest-metadata",
@@ -2409,6 +2413,7 @@ dependencies = [
  "nyanpasu-windows-security",
  "parking_lot 0.12.5",
  "rustc_version",
+ "same-file",
  "semver",
  "serde",
  "serde_json",
@@ -2417,7 +2422,6 @@ dependencies = [
  "simd-json",
  "strum",
  "supports-color",
- "sysinfo",
  "tar",
  "tempfile",
  "thiserror 2.0.19",
@@ -2431,7 +2435,6 @@ dependencies = [
  "tracing-attributes",
  "tracing-log",
  "tracing-panic",
- "tracing-serde",
  "tracing-subscriber",
  "uuid",
  "whoami",

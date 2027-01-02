@@ -3,14 +3,11 @@ use std::sync::Arc;
 use axum::Router;
 use tracing_attributes::instrument;
 
-use super::{
-    CoreManager, EventHub, Logger, consts::RuntimeInfos, transparent_proxy::TransparentProxy,
-};
+use super::{CoreManager, EventHub, consts::RuntimeInfos, transparent_proxy::TransparentProxy};
 
 pub mod core;
 pub mod logs;
 mod middleware;
-pub mod network;
 pub mod status;
 mod transparent_proxy;
 pub mod ws;
@@ -20,11 +17,11 @@ mod tests;
 
 #[derive(Clone)]
 pub struct AppState {
+    pub build_id: nyanpasu_core_metadata::Sha256Hex,
     pub store: crate::core_store::Store,
     pub core_manager: CoreManager,
     pub hub: EventHub,
     pub runtime: Arc<RuntimeInfos>,
-    pub logger: Logger<'static>,
     pub core_logs: nyanpasu_logging::LogsClient,
     pub logs: nyanpasu_logging::LogsClient,
     pub transparent_proxy: TransparentProxy,
@@ -40,8 +37,6 @@ pub fn create_router(state: AppState) -> Router {
     let operations = Router::new()
         .merge(status::setup())
         .merge(core::setup())
-        .merge(logs::setup())
-        .merge(network::setup())
         .merge(transparent_proxy::setup())
         .layer(axum::middleware::from_fn(middleware::enforce_timeout));
     Router::new()

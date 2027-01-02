@@ -86,7 +86,12 @@ fn reply<T: serde::Serialize + serde::de::DeserializeOwned + std::fmt::Debug>(
                     StatusCode::BAD_REQUEST
                 },
                 Json(RBuilder::other_error_with_kind(
-                    "core store rejected request".into(),
+                    match kind {
+                        CoreErrorKind::UntrustedInstallDirectory => "trusted installation required for direct import, submit a signed manifest and archive",
+                        CoreErrorKind::InvalidSignedManifest => "manifest or signature verification failed",
+                        CoreErrorKind::UnsignedArchive => "archive does not match a signed release for this slot and platform",
+                        _ => "core store rejected request",
+                    }.into(),
                     Some(kind),
                     Some(kind.default_retryable()),
                 )),
@@ -173,6 +178,15 @@ mod tests {
         };
         let json = serde_json::to_vec(&header).unwrap();
         [(json.len() as u32).to_be_bytes().to_vec(), json, vec![0, 0]].concat()
+    }
+
+    #[test]
+    fn source_rejections_never_echo_local_paths() {
+        let error =
+            anyhow::anyhow!("/private/user/core").context(CoreErrorKind::UntrustedInstallDirectory);
+        let (_, Json(body)) = reply::<CurrentRes>(Err(error));
+        assert!(body.msg.contains("signed manifest"));
+        assert!(!body.msg.contains("private"));
     }
 
     #[test]

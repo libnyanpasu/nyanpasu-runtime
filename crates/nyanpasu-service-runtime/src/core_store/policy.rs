@@ -6,6 +6,8 @@ use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::{collections::BTreeMap, fmt, io};
 
+// Release contract: hash the exact bytes pinned by .gitattributes. The desktop
+// rolling-build policy is independent and must never change this digest.
 const SNAPSHOT: &[u8] = include_bytes!("../../../../core-compat.json");
 
 #[derive(Deserialize)]
