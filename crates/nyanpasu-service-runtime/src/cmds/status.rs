@@ -122,8 +122,15 @@ mod tests {
     use super::*;
     use crate::cmds::test_support::{MockServiceManager, status_call};
 
+    /// Serializes tests that hit the `Running` timeout warn callsite: when a single
+    /// thread-local subscriber is installed via `tracing::subscriber::set_default`,
+    /// `tracing-core`'s single-dispatcher fast path lets a concurrent test without
+    /// a subscriber register the callsite as `Interest::never()` globally.
+    static STATUS_PROBE_TEST_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
     #[tokio::test(start_paused = true)]
     async fn manager_running_survives_a_failed_probe_on_the_wire() {
+        let _lock = STATUS_PROBE_TEST_LOCK.lock().await;
         let manager = MockServiceManager::with_statuses([ServiceStatus::Running]);
         let info = collect_status(&manager, false, std::future::pending())
             .await
@@ -143,6 +150,7 @@ mod tests {
     async fn failed_and_timed_out_probes_warn_and_keep_the_exit_code_contract() {
         use std::io::{Read, Seek};
 
+        let _lock = STATUS_PROBE_TEST_LOCK.lock().await;
         let mut logs = tempfile::tempfile().unwrap();
         let subscriber = tracing_subscriber::fmt()
             .with_ansi(false)
