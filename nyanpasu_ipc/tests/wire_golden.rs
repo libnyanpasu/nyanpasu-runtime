@@ -5,25 +5,16 @@
 //! that needs updating — if one of these fails, revert the change that broke
 //! it or ship a protocol version.
 
-use std::{
-    borrow::Cow,
-    net::{IpAddr, Ipv4Addr},
-    path::PathBuf,
-    sync::Arc,
-};
+use std::{borrow::Cow, path::PathBuf};
 
 use nyanpasu_ipc::api::{
     CoreErrorKind, R, RBuilder, ResponseCode,
     core::{check::CoreCheckReq, v2::ReconcileOutcomeKind},
-    log::LogsResBody,
-    network::set_dns::NetworkSetDnsReq,
     status::{
         ConfigRevisionInfo, CoreControllerInfo, CoreHealthInfo, CoreHealthState, CoreInfos,
         CoreState, CoreStateDetail, LogPathsInfo, RevisionIdInfo, RuntimeInfos, StatusResBody,
     },
-    ws::events::{
-        ClashCoreKind, EVENT_URI, Event, LogField, LogFrame, LogLevel, LogStream, LogTimestamp,
-    },
+    ws::events::{EVENT_URI, Event},
 };
 use nyanpasu_utils::core::{ClashCoreType, CoreType};
 
@@ -195,7 +186,6 @@ fn a_status_frame_decodes_back() {
             );
             assert_eq!(infos.revision.unwrap().generation, 7);
         }
-        other => panic!("expected a status snapshot, got: {other:?}"),
     }
     let forward = concat!(
         r#"{"CoreStatusChanged":{"type":null,"state":"Running","#,
@@ -263,39 +253,10 @@ fn every_core_type_tag_is_pinned() {
 }
 
 #[test]
-fn the_set_dns_request_is_pinned() {
-    let with_servers = NetworkSetDnsReq {
-        dns_servers: Some(vec![
-            Cow::Owned(IpAddr::V4(Ipv4Addr::new(1, 1, 1, 1))),
-            Cow::Owned(IpAddr::V4(Ipv4Addr::new(8, 8, 8, 8))),
-        ]),
-    };
-    assert_eq!(
-        serde_json::to_string(&with_servers).unwrap(),
-        r#"{"dns_servers":["1.1.1.1","8.8.8.8"]}"#
-    );
-    assert_eq!(
-        serde_json::to_string(&NetworkSetDnsReq { dns_servers: None }).unwrap(),
-        r#"{"dns_servers":null}"#
-    );
-}
-
-#[test]
-fn the_logs_response_is_pinned() {
-    let body = LogsResBody {
-        logs: vec![Cow::Borrowed("first"), Cow::Borrowed("second")],
-    };
-    assert_eq!(
-        serde_json::to_string(&ok_envelope(body)).unwrap(),
-        r#"{"code":"Ok","msg":"ok","data":{"logs":["first","second"]},"ts":1700000000}"#
-    );
-}
-
-/// The absent S7 fields keep this pre-S7 JSON byte-identical.
-#[test]
 fn the_status_response_is_pinned() {
     let body = StatusResBody {
-        core_compat_sha256: None,
+        build_id: Some(nyanpasu_core_metadata::Sha256Hex([0xab; 32])),
+        core_compat_sha256: Some(nyanpasu_core_metadata::Sha256Hex([0x12; 32])),
         log_query_version: None,
         version: Cow::Borrowed("9.9.9-golden"),
         core_infos: CoreInfos {
@@ -320,7 +281,8 @@ fn the_status_response_is_pinned() {
     assert_eq!(
         serde_json::to_string(&ok_envelope(body)).unwrap(),
         concat!(
-            r#"{"code":"Ok","msg":"ok","data":{"version":"9.9.9-golden","#,
+            r#"{"code":"Ok","msg":"ok","data":{"build_id":"abababababababababababababababababababababababababababababababab","#,
+            r#""core_compat_sha256":"1212121212121212121212121212121212121212121212121212121212121212","version":"9.9.9-golden","#,
             r#""core_infos":{"type":{"clash":"mihomo"},"state":"Running","#,
             r#""state_changed_at":42,"config_path":"/etc/nyanpasu/config.yaml"},"#,
             r#""runtime_infos":{"service_data_dir":"/srv/data","#,
@@ -347,91 +309,12 @@ fn the_core_states_are_pinned() {
     );
 }
 
-/// The legacy state frame, unchanged since before S7. A service-log frame was
-/// pinned here too until L3, when the service stopped pushing its own logs.
-/// (Deliberately not naming the removed variant: §7 step 2's `rg` gate covers
-/// this file.)
 #[test]
-fn the_ws_events_are_pinned() {
-    assert_eq!(
-        serde_json::to_string(&Event::new_core_state_changed(CoreState::Running)).unwrap(),
-        r#"{"CoreStateChanged":"Running"}"#
-    );
+fn retired_events_are_not_part_of_the_protocol() {
+    for frame in [r#"{"CoreStateChanged":"Running"}"#, r#"{"CoreLog":{}}"#] {
+        assert!(serde_json::from_str::<Event>(frame).is_err());
+    }
 }
-
-/// The fixture both serializer pins use. `crates/nyanpasu-service-runtime`'s
-/// `ws_core_log_frames_are_pinned` builds the identical value and asserts the
-/// identical literal: the service writes with `simd_json` and the client reads
-/// with `serde_json`, so a divergence must show up as a diff between two
-/// otherwise identical strings.
-fn pinned_core_log() -> Event {
-    Event::new_core_log(Arc::new(LogFrame {
-        at: 1_700_000_000_000,
-        epoch: 1,
-        kind: ClashCoreKind::Mihomo,
-        stream: LogStream::Stdout,
-        level: LogLevel::Info,
-        timestamp: Some(LogTimestamp {
-            raw: "2026-07-29T00:16:22.646059400+08:00".to_owned(),
-            unix_ms: Some(1_753_719_382_646),
-            inferred: false,
-        }),
-        target: None,
-        message: "hello core".to_owned(),
-        fields: vec![LogField {
-            key: "request".to_owned(),
-            value: "7".to_owned(),
-        }],
-        raw: "time=\"2026-07-29T00:16:22.646059400+08:00\" level=info msg=\"hello core\" request=7"
-            .to_owned(),
-        truncated: false,
-    }))
-}
-
-#[test]
-fn the_core_log_event_is_pinned() {
-    assert_eq!(
-        serde_json::to_string(&pinned_core_log()).unwrap(),
-        concat!(
-            r#"{"CoreLog":{"at":1700000000000,"epoch":1,"kind":"mihomo","stream":"stdout","#,
-            r#""level":"info","timestamp":{"raw":"2026-07-29T00:16:22.646059400+08:00","#,
-            r#""unix_ms":1753719382646,"inferred":false},"target":null,"#,
-            r#""message":"hello core","fields":[{"key":"request","value":"7"}],"#,
-            r#""raw":"time=\"2026-07-29T00:16:22.646059400+08:00\" level=info "#,
-            r#"msg=\"hello core\" request=7","truncated":false}}"#
-        )
-    );
-}
-
-/// The degraded shape, which is the common one: a line whose header did not
-/// parse has no clock, no target and no fields — and `at` is why the record is
-/// still sortable.
-#[test]
-fn a_degraded_core_log_event_is_pinned() {
-    let event = Event::new_core_log(Arc::new(LogFrame {
-        at: 1_700_000_000_001,
-        epoch: 2,
-        kind: ClashCoreKind::ClashRust,
-        stream: LogStream::Stderr,
-        level: LogLevel::Warning,
-        timestamp: None,
-        target: None,
-        message: "unparsed line".to_owned(),
-        fields: Vec::new(),
-        raw: "unparsed line".to_owned(),
-        truncated: true,
-    }));
-    assert_eq!(
-        serde_json::to_string(&event).unwrap(),
-        concat!(
-            r#"{"CoreLog":{"at":1700000000001,"epoch":2,"kind":"clash-rs","stream":"stderr","#,
-            r#""level":"warning","timestamp":null,"target":null,"#,
-            r#""message":"unparsed line","fields":[],"raw":"unparsed line","#,
-            r#""truncated":true}}"#
-        )
-    );
-}
-
 #[test]
 fn the_error_envelope_decodes_back() {
     let encoded =
@@ -567,6 +450,7 @@ fn the_config_revision_info_is_pinned() {
 #[test]
 fn the_enriched_status_response_is_pinned() {
     let body = StatusResBody {
+        build_id: None,
         core_compat_sha256: None,
         log_query_version: None,
         version: Cow::Borrowed("9.9.9-golden"),
@@ -669,6 +553,7 @@ fn a_pre_s7_status_payload_still_decodes() {
     );
     let decoded: R<'static, StatusResBody<'static>> = serde_json::from_str(legacy).unwrap();
     let body = decoded.data.unwrap();
+    assert!(body.build_id.is_none());
     assert!(body.core_compat_sha256.is_none());
     let core_infos = body.core_infos;
     assert!(core_infos.controller.is_none());

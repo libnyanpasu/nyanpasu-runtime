@@ -23,6 +23,12 @@ Command output is decoded with the console output code page (`GetConsoleOutputCP
 to `GetOEMCP` when there is no console) instead of the ANSI code page. Console tools such as
 `sc.exe` write in the OEM code page (866 vs 1251 on Russian Windows), so errors were garbled.
 
+## Service maintenance on Unix
+
+- Propagate launchd plist removal errors except for an already absent file.
+- Query systemd unit state and both managed PIDs before reporting a stop. Reload
+  the manager after removing the unit, including on a cleanup retry.
+
 ## Tests
 
 `cargo test --manifest-path vendor/service-manager/Cargo.toml --lib sc::` runs in CI

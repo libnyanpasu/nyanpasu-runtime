@@ -19,7 +19,7 @@ pub struct UnixOwner {
 }
 
 #[derive(Serialize, Deserialize)]
-struct Binding {
+pub(crate) struct Binding {
     data_dir: PathBuf,
     owner: UnixOwner,
 }
@@ -57,12 +57,21 @@ impl FsOwnerBindingStore {
     }
 
     pub fn save(&self, user: &str) -> anyhow::Result<()> {
-        let owner = Self::resolve_owner(user)?;
-        let data_dir = dunce::canonicalize(&self.data_dir)?;
+        self.save_binding(&Self::binding(user, &self.data_dir)?)
+    }
+
+    pub(crate) fn binding(user: &str, data: &std::path::Path) -> anyhow::Result<Binding> {
+        Ok(Binding {
+            owner: Self::resolve_owner(user)?,
+            data_dir: dunce::canonicalize(data)?,
+        })
+    }
+
+    pub(crate) fn save_binding(&self, binding: &Binding) -> anyhow::Result<()> {
         std::fs::create_dir_all(&self.config_dir)?;
         self.verify_directory()?;
         let mut file = tempfile::NamedTempFile::new_in(&self.config_dir)?;
-        file.write_all(&serde_json::to_vec(&Binding { data_dir, owner })?)?;
+        file.write_all(&serde_json::to_vec(binding)?)?;
         file.as_file().sync_all()?;
         file.persist(self.config_dir.join(FILE))
             .map_err(|error| error.error)?;
@@ -71,6 +80,17 @@ impl FsOwnerBindingStore {
     }
 
     pub fn load(&self) -> anyhow::Result<Option<UnixOwner>> {
+        let Some(binding) = self.read_binding()? else {
+            return Ok(None);
+        };
+        ensure!(
+            binding.data_dir == dunce::canonicalize(&self.data_dir)?,
+            "native store owner binding belongs to another data directory; reinstall the service"
+        );
+        Ok(Some(binding.owner))
+    }
+
+    pub(crate) fn read_binding(&self) -> anyhow::Result<Option<Binding>> {
         let file = match OpenOptions::new()
             .read(true)
             .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC | libc::O_NONBLOCK)
@@ -90,12 +110,7 @@ impl FsOwnerBindingStore {
             meta.len() <= 16384,
             "native store owner binding is too large"
         );
-        let binding: Binding = serde_json::from_reader(file.take(16384))?;
-        ensure!(
-            binding.data_dir == dunce::canonicalize(&self.data_dir)?,
-            "native store owner binding belongs to another data directory; reinstall the service"
-        );
-        Ok(Some(binding.owner))
+        Ok(Some(serde_json::from_reader(file.take(16384))?))
     }
 
     fn verify_directory(&self) -> anyhow::Result<()> {

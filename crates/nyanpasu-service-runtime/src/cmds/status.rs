@@ -45,8 +45,31 @@ async fn status_with_probe(
     ctx: StatusCommand,
     probe: impl Future<Output = client::Result<StatusResBody<'static>>>,
 ) -> Result<(), CommandError> {
+    let info = collect_status(manager, ctx.skip_service_check, probe).await?;
+    if ctx.json {
+        println!("{}", simd_json::serde::to_string_pretty(&info)?);
+    } else {
+        println!("{info:#?}");
+    }
+    if ctx.exit_code {
+        return match info.status {
+            nyanpasu_ipc::types::ServiceStatus::Running => Ok(()),
+            nyanpasu_ipc::types::ServiceStatus::Stopped => Err(CommandError::ServiceAlreadyStopped),
+            nyanpasu_ipc::types::ServiceStatus::NotInstalled => {
+                Err(CommandError::ServiceNotInstalled)
+            }
+        };
+    }
+    Ok(())
+}
+
+async fn collect_status(
+    manager: &dyn ServiceManager,
+    skip_service_check: bool,
+    probe: impl Future<Output = client::Result<StatusResBody<'static>>>,
+) -> Result<StatusInfo<'static>, CommandError> {
     let label: ServiceLabel = SERVICE_LABEL.parse()?;
-    let status = if ctx.skip_service_check {
+    let status = if skip_service_check {
         ServiceStatus::Running
     } else {
         crate::utils::service::status(manager, &label)?
@@ -57,9 +80,10 @@ async fn status_with_probe(
         version: Cow::Borrowed(APP_VERSION),
         status: map_service_status(status),
         server: None,
+        ipc_reachable: None,
     };
     if info.status == nyanpasu_ipc::types::ServiceStatus::Running {
-        let manager_status = if ctx.skip_service_check {
+        let manager_status = if skip_service_check {
             "skipped"
         } else {
             "running"
@@ -67,37 +91,22 @@ async fn status_with_probe(
         let server = match timeout(Duration::from_secs(3), probe).await {
             Ok(Ok(server)) => Some(server),
             Ok(Err(e)) => {
-                tracing::warn!(manager_status, error = %e, "IPC /status failed; reporting the service as stopped");
-                info.status = nyanpasu_ipc::types::ServiceStatus::Stopped;
+                tracing::warn!(manager_status, error = %e, "IPC /status failed");
                 None
             }
             Err(e) => {
-                tracing::warn!(manager_status, error = %e, "IPC /status timed out after 3s; reporting the service as stopped");
-                info.status = nyanpasu_ipc::types::ServiceStatus::Stopped;
+                tracing::warn!(manager_status, error = %e, "IPC /status timed out after 3s");
                 None
             }
         };
 
-        info = StatusInfo { server, ..info }
+        if server.is_none() && skip_service_check {
+            return Err(anyhow::anyhow!("IPC unreachable, manager status unknown").into());
+        }
+        info.ipc_reachable = Some(server.is_some());
+        info.server = server;
     }
-    if ctx.json {
-        println!("{}", simd_json::serde::to_string_pretty(&info)?);
-    } else {
-        println!("{info:#?}");
-    }
-    if ctx.exit_code {
-        // The codes are `consts::ExitCode`'s, mapped from these variants by
-        // `crate::handler` — the flag reuses the service's exit table rather
-        // than inventing a second one.
-        return match info.status {
-            nyanpasu_ipc::types::ServiceStatus::Running => Ok(()),
-            nyanpasu_ipc::types::ServiceStatus::Stopped => Err(CommandError::ServiceAlreadyStopped),
-            nyanpasu_ipc::types::ServiceStatus::NotInstalled => {
-                Err(CommandError::ServiceNotInstalled)
-            }
-        };
-    }
-    Ok(())
+    Ok(info)
 }
 
 fn map_service_status(status: ServiceStatus) -> nyanpasu_ipc::types::ServiceStatus {
@@ -112,6 +121,23 @@ fn map_service_status(status: ServiceStatus) -> nyanpasu_ipc::types::ServiceStat
 mod tests {
     use super::*;
     use crate::cmds::test_support::{MockServiceManager, status_call};
+
+    #[tokio::test(start_paused = true)]
+    async fn manager_running_survives_a_failed_probe_on_the_wire() {
+        let manager = MockServiceManager::with_statuses([ServiceStatus::Running]);
+        let info = collect_status(&manager, false, std::future::pending())
+            .await
+            .unwrap();
+        let value = serde_json::to_value(info).unwrap();
+        assert_eq!(value["status"], "running");
+        assert_eq!(value["ipc_reachable"], false);
+        assert!(value["server"].is_null());
+        assert!(
+            collect_status(&manager, true, std::future::pending())
+                .await
+                .is_err()
+        );
+    }
 
     #[tokio::test(start_paused = true)]
     async fn failed_and_timed_out_probes_warn_and_keep_the_exit_code_contract() {
@@ -138,8 +164,8 @@ mod tests {
             })
         };
         let result = status_with_probe(&manager, command(true), failure).await;
-        assert!(matches!(result, Err(CommandError::ServiceAlreadyStopped)));
-        status_with_probe(&manager, command(false), std::future::pending())
+        result.unwrap();
+        status_with_probe(&manager, command(true), std::future::pending())
             .await
             .unwrap();
 

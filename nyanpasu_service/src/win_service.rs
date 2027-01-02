@@ -72,6 +72,19 @@ pub fn run_service(_arguments: Vec<OsString>) -> windows_service::Result<()> {
     // Register system service event handler
     let status_handle = service_control_handler::register(SERVICE_LABEL, event_handler)?;
 
+    // Before file logging is safe, SCM is our durable diagnostic channel.
+    if let Err(error) = nyanpasu_service::core_store::ensure_service_dirs() {
+        eprintln!("Service storage validation failed: {error:#}");
+        return status_handle.set_service_status(ServiceStatus {
+            current_state: ServiceState::Stopped,
+            exit_code: ServiceExitCode::ServiceSpecific(ExitCode::InvalidStorage as u32),
+            checkpoint: 0,
+            wait_hint: Duration::ZERO,
+            process_id: None,
+            controls_accepted: ServiceControlAccept::empty(),
+            service_type: SERVICE_TYPE,
+        });
+    }
     let pid = std::process::id();
     let next_status = ServiceStatus {
         // Should match the one from system service registry

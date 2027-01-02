@@ -141,6 +141,13 @@ fn generate_security_descriptor_internal<T: AsRef<str>>(
         SetSecurityDescriptorDacl(security_descriptor_ptr, true, Some(acl), false)
             .context("failed to set dacl to security descriptor")?;
 
+        SetSecurityDescriptorControl(
+            security_descriptor_ptr,
+            SE_DACL_PROTECTED,
+            SE_DACL_PROTECTED,
+        )
+        .context("failed to protect DACL")?;
+
         // Set owner and group
         set_owner_and_group(
             &mut security_descriptor,
@@ -270,8 +277,8 @@ where
 /// Set the owner and group of the security descriptor
 unsafe fn set_owner_and_group(
     security_descriptor: &mut SECURITY_DESCRIPTOR,
-    group: PSID,
     owner: PSID,
+    group: PSID,
 ) -> Result<()> {
     unsafe {
         let security_descriptor_ptr =
@@ -328,14 +335,57 @@ pub fn get_current_user_sid_string() -> Result<String> {
         let token_user = &*(token_user_buffer.as_ptr() as *const TOKEN_USER);
         let user_sid = token_user.User.Sid;
 
-        let mut sid_string = PWSTR::default();
-        ConvertSidToStringSidW(user_sid, &mut sid_string)
-            .context("failed to convert sid to string")?;
-        let _allocation = Owned::new(HLOCAL(sid_string.0.cast()));
-        sid_string
-            .to_string()
-            .context("failed to convert sid string to string")
+        sid_string(user_sid)
     }
+}
+
+/// The caller keeps the descriptor or token backing the SID alive.
+pub(crate) unsafe fn sid_string(sid: PSID) -> Result<String> {
+    anyhow::ensure!(!sid.0.is_null(), "missing SID");
+    let mut text = PWSTR::null();
+    unsafe {
+        ConvertSidToStringSidW(sid, &mut text)?;
+        let _allocation = Owned::new(HLOCAL(text.0.cast()));
+        Ok(text.to_string()?)
+    }
+}
+
+pub fn validate_user_sid(value: &str) -> Result<()> {
+    let sid = parse_sid(value)?;
+    let mut name = [0u16; 256];
+    let mut domain = [0u16; 256];
+    let mut kind = SID_NAME_USE::default();
+    // SAFETY: sid and both output buffers outlive the lookup.
+    unsafe {
+        LookupAccountSidW(
+            PCWSTR::null(),
+            *sid,
+            Some(PWSTR(name.as_mut_ptr())),
+            &mut (name.len() as u32),
+            Some(PWSTR(domain.as_mut_ptr())),
+            &mut (domain.len() as u32),
+            &mut kind,
+        )?;
+    }
+    anyhow::ensure!(kind == SidTypeUser, "desktop binding must name one user");
+    Ok(())
+}
+
+fn parse_sid(value: &str) -> Result<OwnedPSID> {
+    anyhow::ensure!(
+        value.starts_with("S-") && !value.contains('\0'),
+        "invalid desktop SID"
+    );
+    unsafe {
+        let sid = OwnedPSID::try_from_sid_str(value)?;
+        anyhow::ensure!(sid_string(*sid)? == value, "noncanonical desktop SID");
+        Ok(sid)
+    }
+}
+
+/// Startup must not depend on an online directory lookup.
+pub fn validate_sid_encoding(value: &str) -> Result<()> {
+    parse_sid(value).map(drop)
 }
 
 /// Create a default security descriptor for a named pipe
@@ -353,6 +403,13 @@ mod tests {
     use super::*;
 
     #[test]
+    fn binding_rejects_groups_and_multiple_users() {
+        assert!(validate_user_sid(EVERYONE_SID).is_err());
+        assert!(validate_user_sid(ADMINISTRATORS_GROUP_SID).is_err());
+        assert!(validate_user_sid("S-1-5-18\nS-1-1-0").is_err());
+    }
+
+    #[test]
     fn test_generate_with_api() {
         let sids = vec!["S-1-1-0".to_string(), "S-1-5-11".to_string()];
         let result = generate_windows_security_descriptor(&sids, None, None).unwrap();
@@ -360,7 +417,7 @@ mod tests {
         assert!(result.starts_with("O:") || result.starts_with("D:"));
         assert_eq!(
             result,
-            "O:SYG:BAD:(A;;GA;;;BA)(A;;GA;;;SY)(A;;GA;;;WD)(A;;GA;;;AU)"
+            "O:BAG:SYD:P(A;;GA;;;BA)(A;;GA;;;SY)(A;;GA;;;WD)(A;;GA;;;AU)"
         );
         println!("Generated SDDL: {result}");
     }
@@ -379,7 +436,7 @@ mod tests {
             generate_security_descriptor_with_permissions(&sids_and_perms, None, None).unwrap();
         assert_eq!(
             result,
-            "O:SYG:BAD:(A;;GA;;;BA)(A;;GA;;;SY)(A;;FR;;;WD)(A;;0x12019f;;;AU)"
+            "O:BAG:SYD:P(A;;GA;;;BA)(A;;GA;;;SY)(A;;FR;;;WD)(A;;0x12019f;;;AU)"
         );
         println!("SDDL with custom permissions: {result}");
     }

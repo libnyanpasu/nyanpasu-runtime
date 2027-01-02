@@ -60,6 +60,8 @@ jobs:
           cargo test -p nyanpasu-serde --all-features --locked
           cargo test -p nyanpasu-serde --no-default-features --locked
           cargo test -p clash-api --test connections_decode --locked
+      - name: Service maintenance and IPC contracts
+        run: cargo test --locked -p nyanpasu-service-runtime -p nyanpasu-service -p nyanpasu-ipc -p nyanpasu-windows-security
       - name: Vendored service-manager patches
         # vendor/service-manager is excluded from the workspace, so test it directly
         run: cargo test --manifest-path vendor/service-manager/Cargo.toml --lib sc::

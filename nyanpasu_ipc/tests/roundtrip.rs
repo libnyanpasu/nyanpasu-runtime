@@ -15,7 +15,6 @@
 
 use std::{
     borrow::Cow,
-    net::{IpAddr, Ipv4Addr},
     path::PathBuf,
     sync::{Arc, Mutex},
     time::Duration,
@@ -48,15 +47,11 @@ use nyanpasu_ipc::{
                 OperationOutputInfo, OperationPhase, ReconcileOutcomeInfo, ReconcileOutcomeKind,
             },
         },
-        log::{LOGS_INSPECT_ENDPOINT, LOGS_RETRIEVE_ENDPOINT, LogsRes, LogsResBody},
-        network::set_dns::{NETWORK_SET_DNS_ENDPOINT, NetworkSetDnsReq, NetworkSetDnsRes},
         status::{
             ConfigRevisionInfo, CoreInfos, CoreState, CoreStateDetail, RuntimeInfos,
             STATUS_ENDPOINT, StatusRes, StatusResBody,
         },
-        ws::events::{
-            ClashCoreKind, EVENT_URI, Event, LogFrame, LogLevel, LogStream, LogTimestamp,
-        },
+        ws::events::{EVENT_URI, Event},
     },
     client::{Client, ClientError},
 };
@@ -286,7 +281,6 @@ async fn run_server(
 struct Received {
     check_config: Option<(CoreType, PathBuf)>,
     stop_core_calls: usize,
-    set_dns_calls: Vec<Option<Vec<IpAddr>>>,
 }
 
 type Shared = Arc<Mutex<Received>>;
@@ -300,6 +294,7 @@ type SharedCapture = Arc<Mutex<Option<CapturedRequest>>>;
 
 fn test_status_body() -> StatusResBody<'static> {
     StatusResBody {
+        build_id: None,
         core_compat_sha256: None,
         log_query_version: None,
         version: Cow::Borrowed(TEST_VERSION),
@@ -374,31 +369,6 @@ async fn capture_check_config_handler(
     (StatusCode::OK, Json(RBuilder::success(())))
 }
 
-async fn inspect_logs_handler() -> (StatusCode, Json<LogsRes<'static>>) {
-    let logs = LogsResBody {
-        logs: vec![Cow::Borrowed("inspect-1"), Cow::Borrowed("inspect-2")],
-    };
-    (StatusCode::OK, Json(RBuilder::success(logs)))
-}
-
-async fn retrieve_logs_handler() -> (StatusCode, Json<LogsRes<'static>>) {
-    let logs = LogsResBody {
-        logs: vec![Cow::Borrowed("retrieve-1")],
-    };
-    (StatusCode::OK, Json(RBuilder::success(logs)))
-}
-
-async fn set_dns_handler(
-    State(state): State<Shared>,
-    Json(req): Json<NetworkSetDnsReq<'static>>,
-) -> (StatusCode, Json<NetworkSetDnsRes<'static>>) {
-    let dns_servers = req
-        .dns_servers
-        .map(|servers| servers.into_iter().map(Cow::into_owned).collect());
-    state.lock().unwrap().set_dns_calls.push(dns_servers);
-    (StatusCode::OK, Json(RBuilder::success(())))
-}
-
 /// Mirrors the service's stream: every connection is greeted with one full
 /// snapshot frame, then the live events. No query is inspected — there is no
 /// version to negotiate.
@@ -406,24 +376,13 @@ async fn ws_handler(ws: WebSocketUpgrade) -> Response {
     ws.on_upgrade(|mut socket: WebSocket| async move {
         let events = [
             Event::new_core_status_changed(test_snapshot()),
-            Event::new_core_state_changed(CoreState::Stopped(Some("bye".to_owned()))),
-            Event::new_core_log(std::sync::Arc::new(LogFrame {
-                at: 1_700_000_000_000,
-                epoch: 4,
-                kind: ClashCoreKind::Mihomo,
-                stream: LogStream::Stdout,
-                level: LogLevel::Info,
-                timestamp: Some(LogTimestamp {
-                    raw: "2026-07-29T00:16:22.646059400+08:00".to_owned(),
-                    unix_ms: Some(1_753_719_382_646),
-                    inferred: false,
+            Event::new_core_status_changed(CoreInfos {
+                state: CoreState::Stopped(Some("bye".into())),
+                detail: Some(CoreStateDetail::Stopped {
+                    reason: Some("bye".into()),
                 }),
-                target: Some("dns".to_owned()),
-                message: "hello core".to_owned(),
-                fields: Vec::new(),
-                raw: "the whole logical record".to_owned(),
-                truncated: false,
-            })),
+                ..test_snapshot()
+            }),
         ];
         for event in events {
             let bytes = serde_json::to_vec(&event).unwrap();
@@ -522,9 +481,6 @@ fn test_router(state: Shared) -> Router {
         .route(STATUS_ENDPOINT, get(status_handler))
         .route(CORE_CHECK_ENDPOINT, post(check_config_handler))
         .route(CORE_V2_SUBMIT_ENDPOINT, post(submit_handler))
-        .route(LOGS_INSPECT_ENDPOINT, get(inspect_logs_handler))
-        .route(LOGS_RETRIEVE_ENDPOINT, get(retrieve_logs_handler))
-        .route(NETWORK_SET_DNS_ENDPOINT, post(set_dns_handler))
         .route(EVENT_URI, get(ws_handler))
         .with_state(state)
 }
@@ -569,40 +525,6 @@ async fn rest_roundtrip() {
         stopped(stop_payload())
     );
 
-    let inspect = client.inspect_logs().await.expect("inspect_logs");
-    assert_eq!(
-        inspect
-            .logs
-            .iter()
-            .map(|log| log.as_ref())
-            .collect::<Vec<_>>(),
-        ["inspect-1", "inspect-2"]
-    );
-    let retrieve = client.retrieve_logs().await.expect("retrieve_logs");
-    assert_eq!(
-        retrieve
-            .logs
-            .iter()
-            .map(|log| log.as_ref())
-            .collect::<Vec<_>>(),
-        ["retrieve-1"]
-    );
-
-    let servers = [
-        IpAddr::V4(Ipv4Addr::new(1, 1, 1, 1)),
-        IpAddr::V4(Ipv4Addr::new(8, 8, 8, 8)),
-    ];
-    client
-        .set_dns(&NetworkSetDnsReq {
-            dns_servers: Some(servers.iter().copied().map(Cow::Owned).collect()),
-        })
-        .await
-        .expect("set_dns with servers should succeed");
-    client
-        .set_dns(&NetworkSetDnsReq { dns_servers: None })
-        .await
-        .expect("set_dns without servers should succeed");
-
     let received = state.lock().unwrap();
     assert_eq!(
         received.check_config,
@@ -612,17 +534,11 @@ async fn rest_roundtrip() {
         ))
     );
     assert_eq!(received.stop_core_calls, 1);
-    assert_eq!(received.set_dns_calls, [Some(servers.to_vec()), None]);
 
     let _ = shutdown.send(());
     cleanup(&placeholder);
 }
 
-/// The event stream end to end over the real transport: the snapshot the
-/// service pushes on connect arrives first and decodes through the unchanged
-/// `EventStream` path, and both legacy variants keep flowing behind it — the
-/// dual emission the GUI still consumes. A regression that reintroduced a
-/// version parameter would fail here first: `events()` requests the bare URI.
 #[tokio::test]
 async fn events_roundtrip() {
     let placeholder = format!("nyanpasu-ipc-test-{}-events", std::process::id());
@@ -649,66 +565,15 @@ async fn events_roundtrip() {
                 })
             );
         }
-        other => panic!("expected a status snapshot, got: {other:?}"),
     }
 
     let event = events
         .next()
         .await
-        .expect("stream should yield the legacy state event")
-        .expect("legacy state event should decode");
-    match event {
-        Event::CoreStateChanged(CoreState::Stopped(Some(reason))) => {
-            assert_eq!(reason, "bye");
-        }
-        other => panic!("expected a core state changed event, got: {other:?}"),
-    }
-
-    let _ = shutdown.send(());
-    cleanup(&placeholder);
-}
-
-/// The new variant over the real transport: it decodes through the same
-/// unchanged `EventStream` path, behind the frames a pre-L2 client already
-/// understood. A client that predates the variant fails on this one frame only
-/// — `filter_map` yields `Some(Err(Decode))` and the stream keeps running —
-/// which is what lets L2 ship without the GUI.
-#[tokio::test]
-async fn core_log_roundtrip() {
-    let placeholder = format!("nyanpasu-ipc-test-{}-core-log", std::process::id());
-    let Some((shutdown, client)) = run_server(&placeholder, test_router(Shared::default())).await
-    else {
-        return;
-    };
-
-    let mut events = client.events().await.expect("events should connect");
-    let mut seen = None;
-    for _ in 0..3 {
-        let event = events
-            .next()
-            .await
-            .expect("stream should yield three frames")
-            .expect("every frame should decode");
-        if let Event::CoreLog(log) = event {
-            seen = Some(log);
-        }
-    }
-
-    let log = seen.expect("the stream should carry a core log frame");
-    assert_eq!(log.at, 1_700_000_000_000);
-    assert_eq!(log.epoch, 4);
-    assert_eq!(log.kind, ClashCoreKind::Mihomo);
-    assert_eq!(log.stream, LogStream::Stdout);
-    assert_eq!(log.level, LogLevel::Info);
-    let timestamp = log.timestamp.as_ref().expect("the fixture parsed a header");
-    assert_eq!(timestamp.raw, "2026-07-29T00:16:22.646059400+08:00");
-    assert_eq!(timestamp.unix_ms, Some(1_753_719_382_646));
-    assert!(!timestamp.inferred);
-    assert_eq!(log.target.as_deref(), Some("dns"));
-    assert_eq!(log.message, "hello core");
-    assert!(log.fields.is_empty());
-    assert_eq!(log.raw, "the whole logical record");
-    assert!(!log.truncated);
+        .expect("transition")
+        .expect("status should decode");
+    let Event::CoreStatusChanged(infos) = event;
+    assert!(matches!(infos.state,CoreState::Stopped(Some(reason)) if reason=="bye"));
 
     let _ = shutdown.send(());
     cleanup(&placeholder);

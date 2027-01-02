@@ -16,16 +16,16 @@ use super::{CommandError, LocalIpcPolicyArg};
 pub struct InstallCommand {
     /// The desktop user whose native core data the privileged service manages
     #[clap(long, env = "NYANPASU_USER")]
-    user: String, // Should manual specify because the runner should be administrator/root
+    pub(super) user: String, // Should manual specify because the runner should be administrator/root
     /// The nyanpasu data directory
     #[clap(long, env = "NYANPASU_DATA_DIR")]
-    nyanpasu_data_dir: PathBuf,
+    pub(super) nyanpasu_data_dir: PathBuf,
     /// The nyanpasu config directory
     #[clap(long, env = "NYANPASU_CONFIG_DIR")]
-    nyanpasu_config_dir: PathBuf,
+    pub(super) nyanpasu_config_dir: PathBuf,
     /// The nyanpasu install directory, allowing to search the sidecar binary
     #[clap(long, env = "NYANPASU_APP_DIR")]
-    nyanpasu_app_dir: PathBuf,
+    pub(super) nyanpasu_app_dir: PathBuf,
     /// How the installed service reaches the core's control plane
     #[clap(
         long,
@@ -33,7 +33,7 @@ pub struct InstallCommand {
         default_value = "disable",
         env = "NYANPASU_LOCAL_IPC_POLICY"
     )]
-    local_ipc_policy: LocalIpcPolicyArg,
+    pub(super) local_ipc_policy: LocalIpcPolicyArg,
 }
 
 pub fn install(ctx: InstallCommand) -> Result<(), CommandError> {
@@ -53,31 +53,42 @@ pub fn install_with(manager: &dyn ServiceManager, ctx: InstallCommand) -> Result
         return Err(CommandError::ServiceAlreadyInstalled);
     }
 
-    let service_data_dir = crate::utils::dirs::service_data_dir();
-    let service_config_dir = crate::utils::dirs::service_config_dir();
-    tracing::info!("suggested service data dir: {:?}", service_data_dir);
-    tracing::info!("suggested service config dir: {:?}", service_config_dir);
-    // copy nyanpasu service binary to the service data dir
-    #[cfg(not(windows))]
-    {
-        std::fs::create_dir_all(&service_data_dir)?;
-        std::fs::create_dir_all(&service_config_dir)?;
-    }
-    #[cfg(unix)]
-    crate::utils::native_store_owner::FsOwnerBindingStore::new(
-        &service_config_dir,
-        &ctx.nyanpasu_data_dir,
-    )
-    .save(&ctx.user)?;
-    let service_binary = crate::utils::dirs::service_binary_path();
-    let current_binary = current_exe()?;
-    // Prevent both src and target binary are the same
-    // It possible happens when a app was installed by a linux package manager
-    if current_binary != service_binary {
-        tracing::info!("Copying service binary to: {:?}", service_binary);
-        std::fs::copy(current_binary, &service_binary)?;
-    }
+    ctx.validate()?;
+    let binding = super::storage::binding(Some(&ctx.user), Some(&ctx.nyanpasu_data_dir))?;
+    super::storage::Image::open(&current_exe()?)?.reset(binding)?;
 
+    register(manager, ctx)
+}
+
+impl InstallCommand {
+    pub(super) fn validate(&self) -> anyhow::Result<()> {
+        for path in [
+            &self.nyanpasu_data_dir,
+            &self.nyanpasu_config_dir,
+            &self.nyanpasu_app_dir,
+        ] {
+            anyhow::ensure!(
+                path.is_absolute() && path.is_dir(),
+                "desktop paths must be absolute directories"
+            );
+            let resolved = dunce::canonicalize(path)?;
+            anyhow::ensure!(
+                !resolved.starts_with(crate::utils::dirs::service_data_dir())
+                    && !resolved.starts_with(crate::utils::dirs::service_config_dir()),
+                "desktop paths must be outside service storage"
+            );
+        }
+        Ok(())
+    }
+}
+
+pub(super) fn register(
+    manager: &dyn ServiceManager,
+    ctx: InstallCommand,
+) -> Result<(), CommandError> {
+    let label: ServiceLabel = SERVICE_LABEL.parse()?;
+    let service_data_dir = crate::utils::dirs::service_data_dir();
+    let service_binary = crate::utils::dirs::service_binary_path();
     // create nyanpasu group to ensure share unix socket access
     #[cfg(not(windows))]
     {
@@ -93,23 +104,6 @@ pub fn install_with(manager: &dyn ServiceManager, ctx: InstallCommand) -> Result
         }
     }
     tracing::info!("Working dir: {:?}", service_data_dir);
-    let mut envs = Vec::new();
-    #[cfg(windows)]
-    {
-        let rt = tokio::runtime::Runtime::new().unwrap();
-        tracing::info!("Creating acl file...");
-        rt.block_on(crate::utils::acl::create_acl_file())?;
-        tracing::info!("Reading acl file...");
-        let mut list =
-            std::collections::BTreeSet::from_iter(rt.block_on(crate::utils::acl::read_acl_file())?);
-        list.insert(ctx.user.clone());
-        let list = list.into_iter().collect::<Vec<_>>();
-        tracing::info!(list = ?list, "Writing acl file...");
-        rt.block_on(crate::utils::acl::write_acl_file(list.as_slice()))?;
-    }
-    if let Ok(home) = std::env::var("HOME") {
-        envs.push(("HOME".to_string(), home));
-    }
     tracing::info!("Installing service...");
     manager.install(build_install_ctx(
         label.clone(),
@@ -118,7 +112,6 @@ pub fn install_with(manager: &dyn ServiceManager, ctx: InstallCommand) -> Result
             working_directory: service_data_dir,
         },
         &ctx,
-        envs,
     ))?;
     // Confirm the service is installed
     if matches!(
@@ -160,7 +153,6 @@ fn build_install_ctx(
     label: ServiceLabel,
     paths: InstallPaths,
     ctx: &InstallCommand,
-    environment: Vec<(String, String)>,
 ) -> ServiceInstallCtx {
     ServiceInstallCtx {
         label,
@@ -180,7 +172,7 @@ fn build_install_ctx(
         contents: None,
         username: None, // because we just need to run the service as root
         working_directory: Some(paths.working_directory),
-        environment: Some(environment),
+        environment: None,
         autostart: true,
         restart_policy: RestartPolicy::default(),
     }
@@ -236,7 +228,6 @@ mod tests {
             nyanpasu_app_dir: "app".into(),
             local_ipc_policy: LocalIpcPolicyArg::Disable,
         };
-        let environment = vec![("HOME".into(), "home".into())];
         let install_ctx = build_install_ctx(
             label(),
             InstallPaths {
@@ -244,7 +235,6 @@ mod tests {
                 working_directory: PathBuf::from("working-directory"),
             },
             &ctx,
-            environment.clone(),
         );
 
         assert_eq!(install_ctx.label, label());
@@ -272,7 +262,7 @@ mod tests {
             install_ctx.working_directory,
             Some(PathBuf::from("working-directory"))
         );
-        assert_eq!(install_ctx.environment, Some(environment));
+        assert_eq!(install_ctx.environment, None);
         assert!(install_ctx.autostart);
         assert_eq!(install_ctx.restart_policy, RestartPolicy::default());
     }

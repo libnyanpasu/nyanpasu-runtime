@@ -1,7 +1,6 @@
 pub mod consts;
 mod controller_access;
 mod events;
-mod logger;
 mod manager_bridge;
 mod routing;
 mod transparent_proxy;
@@ -10,7 +9,6 @@ use std::sync::Arc;
 
 use consts::RuntimeInfos;
 pub use events::EventHub;
-pub use logger::Logger;
 pub use manager_bridge::CoreManagerService as CoreManager;
 use nyanpasu_core_manager::{
     ExecutorExit, LocalIpcPolicy,
@@ -89,11 +87,6 @@ pub async fn run(
         }
     });
 
-    // The tracing writer was bound to the global logger before `run`; share that
-    // instance so the `/logs` routes read the buffer that is actually being fed.
-    // Nothing forwards it anywhere else: the service's own logs are files, and
-    // `/status` reports the directory.
-    let logger = Logger::global().clone();
     let logs = nyanpasu_logging::LogsClient::start(
         Arc::new(nyanpasu_logging::FsLogFiles::new(
             crate::utils::dirs::service_logs_dir(),
@@ -109,12 +102,12 @@ pub async fn run(
     )
     .await?;
     let state = AppState {
+        build_id: crate::cmds::build_id()?,
         core_logs: core_logs.clone(),
         store,
         core_manager: core_manager.clone(),
         hub,
         runtime: Arc::new(runtime),
-        logger,
         logs: logs.clone(),
         transparent_proxy,
     };

@@ -1,4 +1,4 @@
-use std::thread;
+use anyhow::Context;
 
 use service_manager::{ServiceLabel, ServiceManager, ServiceStatus, ServiceUninstallCtx};
 
@@ -9,41 +9,27 @@ use super::CommandError;
 pub fn uninstall() -> Result<(), CommandError> {
     let manager = crate::utils::get_service_manager()?;
     uninstall_with(manager.as_ref())?;
-    crate::core_store::Store::clear(&crate::utils::dirs::service_data_dir())?;
+    super::storage::cleanup()
+        .context("service unregistered, cleanup incomplete, retry uninstall")?;
     Ok(())
 }
 
 pub fn uninstall_with(manager: &dyn ServiceManager) -> Result<(), CommandError> {
     let label: ServiceLabel = SERVICE_LABEL.parse()?;
     let status = crate::utils::service::status(manager, &label)?;
-    match status {
-        ServiceStatus::NotInstalled => {
-            tracing::info!("service not installed, nothing to do");
-            return Err(CommandError::ServiceNotInstalled);
-        }
-        ServiceStatus::Stopped(_) => {
-            tracing::info!("service already stopped, so we can uninstall it directly");
-            manager.uninstall(ServiceUninstallCtx {
-                label: label.clone(),
-            })?;
-        }
-        ServiceStatus::Running => {
-            tracing::info!("Service is running, we need to stop it first");
-            crate::utils::service::stop(manager, &label)?;
-            thread::sleep(std::time::Duration::from_secs(5)); // wait for the service to stop
-            manager.uninstall(ServiceUninstallCtx {
-                label: label.clone(),
-            })?;
-        }
+    if status == ServiceStatus::NotInstalled {
+        return Ok(());
     }
+    if status == ServiceStatus::Running {
+        crate::utils::service::stop_and_confirm(manager, &label)?;
+    }
+    manager.uninstall(ServiceUninstallCtx {
+        label: label.clone(),
+    })?;
     tracing::info!("confirming service is uninstalled...");
-    let status = crate::utils::service::status(manager, &label)?;
-    if status != ServiceStatus::NotInstalled {
-        return Err(CommandError::Other(anyhow::anyhow!(
-            "service uninstall failed, status: {:?}",
-            status
-        )));
-    }
+    crate::utils::service::confirm(manager, &label, "uninstall", |state| {
+        *state == ServiceStatus::NotInstalled
+    })?;
     Ok(())
 }
 
@@ -54,13 +40,10 @@ mod tests {
     use service_manager::ServiceStopCtx;
 
     #[test]
-    fn uninstall_reports_a_missing_service() {
+    fn a_missing_registration_allows_cleanup_to_resume() {
         let manager = MockServiceManager::with_statuses([ServiceStatus::NotInstalled]);
 
-        assert!(matches!(
-            uninstall_with(&manager),
-            Err(CommandError::ServiceNotInstalled)
-        ));
+        uninstall_with(&manager).unwrap();
         assert_eq!(manager.calls(), [status_call()]);
     }
 
@@ -105,6 +88,7 @@ mod tests {
     fn uninstall_stops_then_removes_a_running_service() {
         let manager = MockServiceManager::with_statuses([
             ServiceStatus::Running,
+            ServiceStatus::Stopped(None),
             ServiceStatus::NotInstalled,
         ]);
 
@@ -114,6 +98,7 @@ mod tests {
             [
                 status_call(),
                 Call::Stop(ServiceStopCtx { label: label() }),
+                status_call(),
                 Call::Uninstall(ServiceUninstallCtx { label: label() }),
                 status_call(),
             ]

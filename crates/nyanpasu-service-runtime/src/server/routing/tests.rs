@@ -18,8 +18,7 @@ use nyanpasu_core_manager::{
 use nyanpasu_ipc::api::{
     R, ResponseCode,
     contract::{
-        CoreCheck, CoreV2Operation, CoreV2Status, CoreV2Submit, IpcOperation, LogsInspect,
-        LogsRetrieve, NetworkSetDns, Status as StatusOp,
+        CoreCheck, CoreV2Operation, CoreV2Status, CoreV2Submit, IpcOperation, Status as StatusOp,
     },
     core::check::{CoreCheckReq, CoreCheckRes},
     status::{CoreState, CoreStateDetail, STATUS_ENDPOINT, StatusRes},
@@ -32,7 +31,7 @@ use tower::ServiceExt;
 
 use super::{AppState, create_router};
 use crate::server::{
-    CoreManager, EventHub, Logger, consts::RuntimeInfos, transparent_proxy::TransparentProxy,
+    CoreManager, EventHub, consts::RuntimeInfos, transparent_proxy::TransparentProxy,
 };
 
 struct TestEnv {
@@ -64,6 +63,7 @@ impl TestEnv {
         });
         let transparent_proxy = TransparentProxy::new(core_manager.clone());
         let state = AppState {
+            build_id: nyanpasu_core_metadata::Sha256Hex([3; 32]),
             store: crate::core_store::Store::new(
                 runtime.service_data_dir.clone(),
                 runtime.nyanpasu_app_dir.clone(),
@@ -79,7 +79,6 @@ impl TestEnv {
             core_manager,
             hub: EventHub::new(),
             runtime,
-            logger: Logger::new(),
             logs: nyanpasu_logging::LogsClient::start(
                 Arc::new(nyanpasu_logging::FsLogFiles::new(
                     root.join("service-logs"),
@@ -366,6 +365,7 @@ async fn two_states_are_independent() {
     let first_envelope: StatusRes<'static> = body_of(first_response).await;
     let second_envelope: StatusRes<'static> = body_of(second_response).await;
     let first_body = first_envelope.data.unwrap();
+    assert_eq!(first_body.build_id, Some(first.state.build_id));
     assert_eq!(
         first_body.core_compat_sha256,
         Some(crate::core_store::policy::digest())
@@ -416,9 +416,6 @@ async fn every_operation_is_mounted_where_its_contract_says() {
         (CoreV2Submit::METHOD, CoreV2Submit::PATH),
         (CoreV2Operation::METHOD, CoreV2Operation::PATH),
         (CoreV2Status::METHOD, CoreV2Status::PATH),
-        (LogsRetrieve::METHOD, LogsRetrieve::PATH),
-        (LogsInspect::METHOD, LogsInspect::PATH),
-        (NetworkSetDns::METHOD, NetworkSetDns::PATH),
     ];
     for (method, path) in addresses {
         let status = probe(env.state.clone(), method, path).await;
@@ -427,6 +424,21 @@ async fn every_operation_is_mounted_where_its_contract_says() {
             status,
             StatusCode::METHOD_NOT_ALLOWED,
             "{path} is mounted with the wrong method"
+        );
+    }
+}
+
+#[tokio::test]
+async fn retired_routes_are_absent() {
+    let env = TestEnv::new().await;
+    for (method, path) in [
+        (Method::GET, "/logs/retrieve"),
+        (Method::GET, "/logs/inspect"),
+        (Method::POST, "/network/set_dns"),
+    ] {
+        assert_eq!(
+            probe(env.state.clone(), method, path).await,
+            StatusCode::NOT_FOUND
         );
     }
 }

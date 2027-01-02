@@ -54,10 +54,7 @@ pub async fn server_inner(
     tracing::info!("nyanpasu data dir: {:?}", ctx.nyanpasu_data_dir);
     tracing::info!("local ipc policy: {:?}", ctx.local_ipc_policy);
 
-    // Names only, never values: this buffer is served by /logs and
-    // /logs/inspect to every socket-ACL user, and the environment routinely
-    // carries proxy credentials and tokens. The names are what the log was ever
-    // for — confirming what a service manager handed the process.
+    // Log only names. Environment values may contain credentials.
     let env_names: BTreeSet<String> = std::env::vars_os()
         .map(|(name, _)| name.to_string_lossy().into_owned())
         .collect();
@@ -98,11 +95,9 @@ pub async fn server_inner(
     };
 
     #[cfg(windows)]
-    let sids = crate::utils::acl::read_acl_file()
-        .await
-        .context("failed to read acl file")?;
+    let sid = crate::utils::acl::read_acl_file().context("failed to read desktop binding")?;
     #[cfg(windows)]
-    let sids_str = &sids.iter().map(|s| s.as_str()).collect::<Vec<_>>();
+    let sids_str = &[sid.as_str()];
     #[cfg(not(windows))]
     let sids_str = ();
 

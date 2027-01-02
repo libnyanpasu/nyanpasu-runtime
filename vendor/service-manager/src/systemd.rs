@@ -175,12 +175,20 @@ impl ServiceManager for SystemdServiceManager {
         let script_name = ctx.label.to_script_name();
         let script_path = dir_path.join(format!("{script_name}.service"));
 
-        wrap_output(systemctl(
-            "disable",
-            script_path.to_string_lossy().as_ref(),
-            self.user,
-        )?)?;
-        std::fs::remove_file(script_path)
+        if script_path.try_exists()? {
+            wrap_output(systemctl(
+                "disable",
+                script_path.to_string_lossy().as_ref(),
+                self.user,
+            )?)?;
+            std::fs::remove_file(script_path)?;
+        }
+        let mut command = Command::new(SYSTEMCTL);
+        if self.user {
+            command.arg("--user");
+        }
+        wrap_output(command.arg("daemon-reload").output()?)?;
+        Ok(())
     }
 
     fn start(&self, ctx: ServiceStartCtx) -> io::Result<()> {
@@ -211,20 +219,37 @@ impl ServiceManager for SystemdServiceManager {
     }
 
     fn status(&self, ctx: crate::ServiceStatusCtx) -> io::Result<crate::ServiceStatus> {
-        let output = systemctl("status", &ctx.label.to_script_name(), self.user)?;
-        // ref: https://www.freedesktop.org/software/systemd/man/latest/systemctl.html#Exit%20status
-        match output.status.code() {
-            Some(4) => Ok(crate::ServiceStatus::NotInstalled),
-            Some(3) => Ok(crate::ServiceStatus::Stopped(None)),
-            Some(0) => Ok(crate::ServiceStatus::Running),
-            _ => Err(io::Error::new(
-                io::ErrorKind::Other,
-                format!(
-                    "Command failed with exit code {}: {}",
-                    output.status.code().unwrap_or(-1),
-                    String::from_utf8_lossy(&output.stderr)
-                ),
-            )),
+        let mut command = Command::new(SYSTEMCTL);
+        if self.user {
+            command.arg("--user");
+        }
+        let output = command
+            .args(["show", "--property=LoadState,ActiveState,MainPID,ControlPID"])
+            .arg(format!("{}.service", ctx.label.to_script_name()))
+            .output()?;
+        let output = if output.status.code() == Some(4) {
+            output
+        } else {
+            wrap_output(output)?
+        };
+        let fields = String::from_utf8_lossy(&output.stdout);
+        let value = |key: &str| fields.lines().find_map(|line| line.strip_prefix(key));
+        // An activating or draining unit can return exit code 3 from
+        // systemctl status. Do not authorize replacement until both PIDs clear.
+        match (value("LoadState="), value("ActiveState=")) {
+            (Some(load), Some("inactive" | "failed"))
+                if value("MainPID=") == Some("0") && value("ControlPID=") == Some("0") =>
+            {
+                let dir = if self.user { systemd_user_dir_path()? } else { systemd_global_dir_path() };
+                let unit = dir.join(format!("{}.service", ctx.label.to_script_name()));
+                if load == "not-found" && !unit.try_exists()? {
+                    Ok(crate::ServiceStatus::NotInstalled)
+                } else {
+                    Ok(crate::ServiceStatus::Stopped(None))
+                }
+            }
+            (Some(_), Some(_)) => Ok(crate::ServiceStatus::Running),
+            _ => Err(io::Error::new(io::ErrorKind::InvalidData, "missing systemd state")),
         }
     }
 }

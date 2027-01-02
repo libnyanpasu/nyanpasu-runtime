@@ -17,5 +17,8 @@ pub struct StatusInfo<'n> {
     pub name: Cow<'n, str>,    // The client program name
     pub version: Cow<'n, str>, // The client program version
     pub status: ServiceStatus,
+    /// Absent when no IPC probe was attempted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ipc_reachable: Option<bool>,
     pub server: Option<StatusResBody<'n>>,
 }

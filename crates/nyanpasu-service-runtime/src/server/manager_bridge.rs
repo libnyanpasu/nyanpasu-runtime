@@ -231,13 +231,13 @@ impl CoreManagerService {
         })
     }
 
-    /// State → ws events, and core logs → both the ws log ring and tracing.
+    /// Publish status snapshots and forward core logs to tracing.
     pub fn spawn_bridges(&self, hub: EventHub) {
         // Only the two receivers are moved in, never the adapter: see `Inner`.
         tokio::spawn(status_bridge(
             self.inner.manager.subscribe(),
             self.inner.requested_core.subscribe(),
-            hub.clone(),
+            hub,
         ));
 
         let mut logs = self.inner.manager.subscribe_logs();
@@ -245,16 +245,7 @@ impl CoreManagerService {
             loop {
                 match logs.recv().await {
                     Ok(frame) => {
-                        // Nothing is mapped, clamped or copied here: the frame
-                        // the parser bounded is the frame the ws ring gets.
-                        // Tracing borrows it first so the subscription's own
-                        // reference can then be moved on rather than cloned.
-                        // A subscriber connecting mid-frame misses that frame,
-                        // consistent with the stream's no-replay semantics.
                         forward_log(&frame);
-                        if hub.has_log_subscribers() {
-                            hub.send_log(frame);
-                        }
                     }
                     Err(RecvError::Lagged(skipped)) => {
                         tracing::warn!("core log bridge dropped {skipped} frames")
@@ -601,82 +592,22 @@ impl CoreManagerService {
 
 /// Manager transitions and requested-type commits → ws events.
 ///
-/// Two sources, one emitter. `states` carries the manager's own snapshots and is
-/// the sole input to the legacy `CoreStateChanged` stream, whose guards below
-/// are unchanged. `requested_core` carries the adapter's wire-type echo, which
-/// the manager knows nothing about: without watching it, a connected client
-/// would keep the type it was last told about until the manager's next
-/// transition, because committing the echo publishes nothing by itself.
-///
-/// Ordering, stated honestly: every frame is a snapshot of state observed at or
-/// after the change that woke this task, and after any quiescent moment the last
-/// frame carries the committed values. It is not a 1:1 log of changes — `watch`
-/// coalesces, and when both sources move at once the two arms can emit two
-/// `CoreStatusChanged` frames carrying the same status. Snapshots are
-/// idempotent, so that is harmless.
-///
-/// This is a free function, not a closure, for two reasons: it must not capture
-/// `Arc<Inner>` (its only exit condition is the manager's watch channel closing,
-/// which cannot happen while the manager is alive), and a test can drive it with
-/// hand-built channels.
+/// A change to either the manager state or the committed type refreshes the snapshot.
 async fn status_bridge(
     mut states: watch::Receiver<CoreStatus>,
     mut requested_core: watch::Receiver<Option<CoreType>>,
     hub: EventHub,
 ) {
-    let raw = states.borrow_and_update().clone();
-    let mut last = map_core_state(&raw.state);
     loop {
         tokio::select! {
-            changed = states.changed() => {
-                if changed.is_err() {
-                    break;
-                }
-                let raw = states.borrow_and_update().clone();
-                let next = map_core_state(&raw.state);
-                // The snapshot leads and is never suppressed: it carries every
-                // manager transition, including the ones the two-valued legacy
-                // state cannot express (Starting, Restarting, and the
-                // Stopping/Switching arrivals the guards below drop). Emitting
-                // it here rather than after the guards is what keeps the legacy
-                // path below untouched. (Until L3 there was a second reason not
-                // to log here: the line would have come back round as an event
-                // of its own. No tracing output becomes an event now.)
-                let requested = requested_core.borrow_and_update().clone();
-                hub.send(WsEvent::new_core_status_changed(project_core_infos(
-                    &raw, requested,
-                )));
-                if matches!(
-                    raw.state,
-                    ManagerCoreState::Stopping { .. } | ManagerCoreState::Switching { .. }
-                ) && matches!(last, CoreState::Stopped(_))
-                {
-                    continue;
-                }
-                if same_ipc_state(&last, &next) {
-                    continue;
-                }
-                tracing::info!("State changed: {:?}", next);
-                hub.send(WsEvent::new_core_state_changed(next.clone()));
-                last = next;
-            }
-            changed = requested_core.changed() => {
-                if changed.is_err() {
-                    break;
-                }
-                // The echo moved without the manager moving, so this refreshes
-                // the status snapshot and nothing else — the legacy state
-                // carries no type and has no transition to report.
-                // `states.borrow()`, never `borrow_and_update`: marking a
-                // manager transition seen here would swallow it from the legacy
-                // path above.
-                let raw = states.borrow().clone();
-                let requested = requested_core.borrow_and_update().clone();
-                hub.send(WsEvent::new_core_status_changed(project_core_infos(
-                    &raw, requested,
-                )));
-            }
+         changed = states.changed() => if changed.is_err() {break;},
+         changed = requested_core.changed() => if changed.is_err() {break;},
         }
+        let raw = states.borrow_and_update().clone();
+        let requested = requested_core.borrow_and_update().clone();
+        hub.send(WsEvent::new_core_status_changed(project_core_infos(
+            &raw, requested,
+        )));
     }
 }
 
@@ -906,15 +837,6 @@ fn map_state_detail(state: &ManagerCoreState) -> Option<CoreStateDetail> {
     }
 }
 
-/// The wire type carries no `PartialEq`, so equality is spelled out here.
-fn same_ipc_state(previous: &CoreState, next: &CoreState) -> bool {
-    match (previous, next) {
-        (CoreState::Running, CoreState::Running) => true,
-        (CoreState::Stopped(previous), CoreState::Stopped(next)) => previous == next,
-        _ => false,
-    }
-}
-
 /// The wire projection of a manager snapshot.
 ///
 /// One function so `/status` and the `CoreStatusChanged` frame cannot drift:
@@ -941,12 +863,7 @@ fn project_core_infos(status: &CoreStatus, requested_core: Option<CoreType>) -> 
 /// Mirror the core's console output into the service's own tracing stream, for
 /// an operator watching a terminal.
 ///
-/// Nothing here is above `DEBUG`, deliberately. Core output now has two homes
-/// that outlive the process — the JSONL archive and the event stream — so
-/// putting it in the service's log file at the default filter would be a third
-/// copy of the same bytes. `RUST_LOG=nyanpasu_service::core=debug` turns it back
-/// on by itself, without the noise of a full `--verbose`.
-///
+/// Only enable this mirror at DEBUG or TRACE. The manager archives the frames.
 /// The severity is not lost, only un-promoted: `core_level` carries the parsed
 /// level as a field. That also retires a real defect — the level used to come
 /// from the *pipe*, so every stderr line was reported as an error however
@@ -1023,29 +940,6 @@ mod tests {
     use tokio::sync::watch;
 
     use super::*;
-
-    fn simulate(states: &[ManagerCoreState]) -> Vec<String> {
-        let mut last = CoreState::Stopped(None);
-        let mut emitted = Vec::new();
-        for raw in states {
-            let next = map_core_state(raw);
-            if matches!(
-                raw,
-                ManagerCoreState::Stopping { .. } | ManagerCoreState::Switching { .. }
-            ) && matches!(last, CoreState::Stopped(_))
-            {
-                continue;
-            }
-            if same_ipc_state(&last, &next) {
-                continue;
-            }
-            emitted.push(format!("{next:?}"));
-            last = next;
-        }
-        emitted
-    }
-
-    // covered by S2 route-level tests
 
     #[test]
     fn manager_states_map_onto_the_wire_states() {
@@ -1143,67 +1037,6 @@ mod tests {
             assert_eq!(core_kind(&CoreType::Clash(core_type)).unwrap(), expected);
         }
         assert!(core_kind(&CoreType::SingBox).is_err());
-    }
-
-    #[test]
-    fn the_state_bridge_forwards_only_real_transitions() {
-        let states = [
-            ManagerCoreState::Starting { epoch: epoch(1) },
-            ManagerCoreState::Running {
-                epoch: epoch(1),
-                pid: 42,
-            },
-            ManagerCoreState::Switching {
-                from: Some(epoch(1)),
-                to: epoch(2),
-            },
-            ManagerCoreState::Stopping { epoch: epoch(2) },
-            ManagerCoreState::Running {
-                epoch: epoch(2),
-                pid: 43,
-            },
-            ManagerCoreState::Stopped {
-                reason: Some(StopReason::User),
-            },
-            ManagerCoreState::Stopped {
-                reason: Some(StopReason::Error("boom".to_owned())),
-            },
-        ];
-
-        assert_eq!(
-            simulate(&states),
-            [
-                "Running",
-                r#"Stopped(Some("stopped by user"))"#,
-                r#"Stopped(Some("boom"))"#,
-            ]
-        );
-    }
-
-    #[test]
-    fn terminal_stop_is_not_resurrected_by_shutdown() {
-        let states = [
-            ManagerCoreState::Running {
-                epoch: epoch(1),
-                pid: 42,
-            },
-            ManagerCoreState::Stopped {
-                reason: Some(StopReason::Error("boom".to_owned())),
-            },
-            ManagerCoreState::Stopping { epoch: epoch(1) },
-            ManagerCoreState::Stopped {
-                reason: Some(StopReason::User),
-            },
-        ];
-
-        assert_eq!(
-            simulate(&states),
-            [
-                "Running",
-                r#"Stopped(Some("boom"))"#,
-                r#"Stopped(Some("stopped by user"))"#,
-            ]
-        );
     }
 
     #[test]
@@ -1534,12 +1367,9 @@ mod tests {
         CoreType::Clash(ClashCoreType::Mihomo)
     }
 
-    /// The `type` a `CoreStatusChanged` frame carries, or a panic naming what
-    /// arrived instead.
     fn status_frame_type(event: TestEvent) -> Option<CoreType> {
         match event {
             TestEvent::CoreStatusChanged(infos) => infos.r#type,
-            other => panic!("expected a CoreStatusChanged frame, got {other:?}"),
         }
     }
 
@@ -1608,8 +1438,6 @@ mod tests {
             .expect("the event hub must stay open");
         assert_eq!(status_frame_type(handshake), None);
 
-        // A manager transition with no echo yet: the snapshot leads, the legacy
-        // state follows.
         states.send_replace(status_of(ManagerCoreState::Running {
             epoch: epoch(1),
             pid: 7,
@@ -1619,18 +1447,6 @@ mod tests {
             .expect("timed out waiting for the manager status snapshot")
             .expect("the event hub must stay open");
         assert_eq!(status_frame_type(status), None);
-        let state = tokio::time::timeout(Duration::from_secs(5), events.recv())
-            .await
-            .expect("timed out waiting for the legacy state transition")
-            .expect("the event hub must stay open");
-        assert!(matches!(
-            state,
-            TestEvent::CoreStateChanged(CoreState::Running)
-        ));
-
-        // The commit: one status snapshot carrying the committed type, and no
-        // legacy frame — the legacy state carries no type and has no transition
-        // to report.
         requested.send_replace(Some(mihomo()));
         let committed = tokio::time::timeout(Duration::from_secs(5), events.recv())
             .await
@@ -1808,92 +1624,6 @@ mod tests {
             error.message.contains(mihomo().get_executable_name()),
             "the failure must name the binary: {}",
             error.message
-        );
-    }
-
-    /// Mirrors the restructured bridge loop: what the legacy `CoreStateChanged`
-    /// stream carries (after the unchanged suppression rules) and what the
-    /// snapshot stream carries (one per manager transition, none suppressed).
-    fn simulate_both(statuses: &[CoreStatus]) -> (Vec<String>, Vec<Option<CoreStateDetail>>) {
-        let mut last = CoreState::Stopped(None);
-        let mut legacy = Vec::new();
-        let mut snapshots = Vec::new();
-        for raw in statuses {
-            let next = map_core_state(&raw.state);
-            snapshots.push(project_core_infos(raw, None).detail);
-            if matches!(
-                raw.state,
-                ManagerCoreState::Stopping { .. } | ManagerCoreState::Switching { .. }
-            ) && matches!(last, CoreState::Stopped(_))
-            {
-                continue;
-            }
-            if same_ipc_state(&last, &next) {
-                continue;
-            }
-            legacy.push(format!("{next:?}"));
-            last = next;
-        }
-        (legacy, snapshots)
-    }
-
-    /// The point of S9, restated after S11: the legacy stream keeps suppressing
-    /// exactly what it always suppressed, while the snapshot stream carries
-    /// every transition — including the crash-loop and start-up ones the
-    /// two-valued legacy state cannot express (report §1.2).
-    #[test]
-    fn the_snapshot_stream_carries_every_transition_the_legacy_stream_suppresses() {
-        let states = [
-            ManagerCoreState::Starting { epoch: epoch(1) },
-            ManagerCoreState::Running {
-                epoch: epoch(1),
-                pid: 42,
-            },
-            ManagerCoreState::Restarting {
-                epoch: epoch(1),
-                attempt: 2,
-            },
-            ManagerCoreState::Running {
-                epoch: epoch(1),
-                pid: 43,
-            },
-            ManagerCoreState::Stopping { epoch: epoch(1) },
-            ManagerCoreState::Stopped {
-                reason: Some(StopReason::User),
-            },
-        ];
-        let statuses: Vec<CoreStatus> = states.iter().cloned().map(status_of).collect();
-        let (legacy, snapshots) = simulate_both(&statuses);
-
-        // The lossy legacy stream, defect included: the restart in the middle
-        // is reported as a stop, which is why the snapshot variant exists.
-        assert_eq!(
-            legacy,
-            [
-                "Running",
-                "Stopped(None)",
-                "Running",
-                r#"Stopped(Some("stopped by user"))"#,
-            ]
-        );
-        // …and the mirror above agrees with the untouched legacy helper.
-        assert_eq!(legacy, simulate(&states));
-        // One faithful frame per manager transition, none dropped.
-        assert_eq!(
-            snapshots,
-            [
-                Some(CoreStateDetail::Starting { epoch: 1 }),
-                Some(CoreStateDetail::Running { epoch: 1, pid: 42 }),
-                Some(CoreStateDetail::Restarting {
-                    epoch: 1,
-                    attempt: 2,
-                }),
-                Some(CoreStateDetail::Running { epoch: 1, pid: 43 }),
-                Some(CoreStateDetail::Stopping { epoch: 1 }),
-                Some(CoreStateDetail::Stopped {
-                    reason: Some("stopped by user".to_owned()),
-                }),
-            ]
         );
     }
 

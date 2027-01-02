@@ -26,6 +26,7 @@ zip = { version = "0.6.6", default-features = false, features = ["deflate"] }
 uuid = { version = "1", features = ["v4", "serde"] }
 strum.workspace = true
 tempfile = "3"
+same-file = "1"
 manifest-core.workspace = true
 manifest-metadata.workspace = true
 manifest-signature.workspace = true
@@ -45,7 +46,6 @@ nyanpasu-utils = {
   features = [
     "atomic_fs",
     "dirs",
-    "network",
     "os",
   ]
 }
@@ -53,7 +53,6 @@ nyanpasu-utils = {
 ansi-str = "0.9"
 anyhow = { workspace = true }
 axum = { workspace = true, features = ["macros"] }
-bounded-vec-deque = "0.1.1"
 camino = { version = "1.1", features = ["serde1"] }
 clap = { version = "4", features = ["derive", "env"] }
 clap_complete = "4"
@@ -78,7 +77,6 @@ serde_json = "1"
 service-manager = "0.11"
 simd-json = { workspace = true }
 supports-color = "3.0.2"
-sysinfo = "0.39.0"
 thiserror.workspace = true
 timeago = { version = "0.6", default-features = false }
 tokio = { workspace = true, features = ["full", "test-util"] }
@@ -89,7 +87,6 @@ tracing-appender.workspace = true
 tracing-attributes.workspace = true
 tracing-log.workspace = true
 tracing-panic = "0.1"
-tracing-serde = "0.2"
 tracing-subscriber = {
   workspace = true,
   features = [
@@ -109,6 +106,9 @@ rustc_version = "0.4"
 [target."cfg(unix)".dependencies]
 libc = "0.2"
 whoami = "2"
+
+[target."cfg(windows)".dev-dependencies]
+junction = "1"
 
 [target."cfg(windows)".dependencies]
 nyanpasu-windows-security = { path = "../nyanpasu-windows-security" }

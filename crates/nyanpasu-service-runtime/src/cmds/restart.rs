@@ -22,20 +22,13 @@ pub fn restart_with(manager: &dyn ServiceManager) -> Result<(), CommandError> {
         }
         ServiceStatus::Running => {
             tracing::info!("service is running, stopping it...");
-            crate::utils::service::stop(manager, &label)?;
-            std::thread::sleep(std::time::Duration::from_secs(3)); // wait for the service to stop
+            crate::utils::service::stop_and_confirm(manager, &label)?;
             crate::utils::service::start(manager, &label)?;
         }
     }
-    std::thread::sleep(std::time::Duration::from_secs(3));
-    // check if the service is running
-    let status = crate::utils::service::status(manager, &label)?;
-    if status != ServiceStatus::Running {
-        return Err(CommandError::Other(anyhow::anyhow!(
-            "service restart failed, status: {:?}",
-            status
-        )));
-    }
+    crate::utils::service::confirm(manager, &label, "restart", |state| {
+        *state == ServiceStatus::Running
+    })?;
     Ok(())
 }
 
@@ -76,8 +69,11 @@ mod tests {
 
     #[test]
     fn restart_cycles_a_running_service() {
-        let manager =
-            MockServiceManager::with_statuses([ServiceStatus::Running, ServiceStatus::Running]);
+        let manager = MockServiceManager::with_statuses([
+            ServiceStatus::Running,
+            ServiceStatus::Stopped(None),
+            ServiceStatus::Running,
+        ]);
 
         restart_with(&manager).unwrap();
         assert_eq!(
@@ -85,6 +81,7 @@ mod tests {
             [
                 status_call(),
                 Call::Stop(ServiceStopCtx { label: label() }),
+                status_call(),
                 Call::Start(ServiceStartCtx { label: label() }),
                 status_call(),
             ]
