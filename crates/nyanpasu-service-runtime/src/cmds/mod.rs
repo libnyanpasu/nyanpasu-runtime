@@ -222,7 +222,15 @@ pub fn print_version() {
     use ansi_str::AnsiStr;
     use colored::*;
     use jiff::Timestamp;
+    use std::io::IsTerminal as _;
     use timeago::Formatter;
+
+    if colored::control::SHOULD_COLORIZE.should_colorize()
+        && std::io::stdout().is_terminal()
+        && !logging::enable_virtual_terminal(supports_color::Stream::Stdout)
+    {
+        colored::control::set_override(false);
+    }
 
     let now = Timestamp::now();
     let formatter = Formatter::new();

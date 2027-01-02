@@ -65,8 +65,11 @@ pub fn init(debug: bool, write_file: bool, stream: Stream) -> anyhow::Result<()>
         Stream::Stderr => std::io::stderr().is_terminal(),
         Stream::Stdout => std::io::stdout().is_terminal(),
     };
+    let use_ansi = should_enable_ansi(terminal, supports_color::on(stream).is_some(), || {
+        enable_virtual_terminal(stream)
+    });
     let terminal_layer = fmt::Layer::new()
-        .with_ansi(terminal && supports_color::on(stream).is_some())
+        .with_ansi(use_ansi)
         .compact()
         .with_target(false)
         .with_file(true)
@@ -107,6 +110,79 @@ pub fn init(debug: bool, write_file: bool, stream: Stream) -> anyhow::Result<()>
     };
 
     Ok(())
+}
+
+/// Enables virtual terminal processing on a Windows console stream when needed,
+/// returning whether the stream can render ANSI escape sequences.
+///
+/// `supports_color` assumes Windows terminals handle ANSI whenever `is_terminal()`
+/// holds, but freshly allocated `conhost.exe` consoles start with
+/// `ENABLE_VIRTUAL_TERMINAL_PROCESSING` disabled and print raw escape bytes as
+/// glyphs until the process opts in.
+pub(crate) fn enable_virtual_terminal(stream: Stream) -> bool {
+    #[cfg(windows)]
+    {
+        use windows::Win32::System::Console::{
+            CONSOLE_MODE, ENABLE_PROCESSED_OUTPUT, ENABLE_VIRTUAL_TERMINAL_PROCESSING,
+            GetConsoleMode, GetStdHandle, STD_ERROR_HANDLE, STD_OUTPUT_HANDLE, SetConsoleMode,
+        };
+
+        let std_handle = match stream {
+            Stream::Stderr => STD_ERROR_HANDLE,
+            Stream::Stdout => STD_OUTPUT_HANDLE,
+        };
+        // SAFETY: `GetStdHandle` queries a predefined standard handle with no
+        // caller-owned pointers and does not transfer handle ownership.
+        let handle = match unsafe { GetStdHandle(std_handle) } {
+            Ok(handle) => handle,
+            Err(_) => return false,
+        };
+        let mut mode = CONSOLE_MODE::default();
+        // SAFETY: `handle` was returned by `GetStdHandle` and `&mut mode` points
+        // to an initialized `CONSOLE_MODE` out-parameter.
+        let current_mode = unsafe { GetConsoleMode(handle, &mut mode) }
+            .ok()
+            .map(|()| mode.0);
+        resolve_windows_vt_support(
+            current_mode,
+            ENABLE_PROCESSED_OUTPUT.0 | ENABLE_VIRTUAL_TERMINAL_PROCESSING.0,
+            std::env::var_os("TERM").is_some(),
+            |updated| {
+                // SAFETY: `handle` is the console handle verified by `GetConsoleMode`.
+                unsafe { SetConsoleMode(handle, CONSOLE_MODE(updated)) }.is_ok()
+            },
+        )
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = stream;
+        true
+    }
+}
+
+fn should_enable_ansi(
+    is_terminal: bool,
+    color_supported: bool,
+    enable_vt: impl FnOnce() -> bool,
+) -> bool {
+    is_terminal && color_supported && enable_vt()
+}
+
+#[cfg(any(windows, test))]
+fn resolve_windows_vt_support(
+    current_mode: Option<u32>,
+    required_flags: u32,
+    has_term_env: bool,
+    set_mode: impl FnOnce(u32) -> bool,
+) -> bool {
+    match current_mode {
+        Some(mode) if mode & required_flags == required_flags => true,
+        Some(mode) => set_mode(mode | required_flags),
+        // `is_terminal()` also matches MSYS/Cygwin/MinTTY PTY pipes where
+        // `GetConsoleMode` fails; those terminals set `TERM` and interpret ANSI
+        // natively without `SetConsoleMode`.
+        None => has_term_env,
+    }
 }
 
 fn ensure_plain_dir(dir: &Path) -> Result<()> {
@@ -168,6 +244,66 @@ fn harden_log_dir(dir: &std::path::Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn windows_vt_enables_required_flags_on_conhost_and_falls_back_on_error() {
+        const PROCESSED_OUTPUT: u32 = 0x0001;
+        const WRAP_AT_EOL: u32 = 0x0002;
+        const VT_PROCESSING: u32 = 0x0004;
+        const REQUIRED: u32 = PROCESSED_OUTPUT | VT_PROCESSING;
+
+        // Fresh conhost has PROCESSED_OUTPUT + WRAP_AT_EOL, without VT_PROCESSING.
+        let mut applied = None;
+        assert!(resolve_windows_vt_support(
+            Some(PROCESSED_OUTPUT | WRAP_AT_EOL),
+            REQUIRED,
+            false,
+            |mode| {
+                applied = Some(mode);
+                true
+            },
+        ));
+        assert_eq!(
+            applied,
+            Some(PROCESSED_OUTPUT | WRAP_AT_EOL | VT_PROCESSING)
+        );
+
+        // Already enabled (e.g. Windows Terminal): succeeds without calling SetConsoleMode.
+        assert!(resolve_windows_vt_support(
+            Some(PROCESSED_OUTPUT | WRAP_AT_EOL | VT_PROCESSING),
+            REQUIRED,
+            false,
+            |_| panic!("SetConsoleMode should not be called when VT is already enabled"),
+        ));
+
+        // Console rejects VT flag: cleanly disables ANSI rather than emitting raw escapes.
+        assert!(!resolve_windows_vt_support(
+            Some(PROCESSED_OUTPUT),
+            REQUIRED,
+            false,
+            |_| false,
+        ));
+
+        // MSYS/MinTTY PTY pipe (`GetConsoleMode` fails): follows `TERM`.
+        assert!(resolve_windows_vt_support(None, REQUIRED, true, |_| {
+            panic!("SetConsoleMode should not be called for non-console handles")
+        }));
+        assert!(!resolve_windows_vt_support(None, REQUIRED, false, |_| {
+            panic!("SetConsoleMode should not be called for non-console handles")
+        }));
+    }
+
+    #[test]
+    fn ansi_check_short_circuits_before_enabling_vt() {
+        assert!(!should_enable_ansi(false, true, || {
+            panic!("VT setup must not run for non-terminal streams")
+        }));
+        assert!(!should_enable_ansi(true, false, || {
+            panic!("VT setup must not run when color support is disabled")
+        }));
+        assert!(should_enable_ansi(true, true, || true));
+        assert!(!should_enable_ansi(true, true, || false));
+    }
 
     #[test]
     fn a_regular_file_is_rejected_as_the_service_log_directory() {
