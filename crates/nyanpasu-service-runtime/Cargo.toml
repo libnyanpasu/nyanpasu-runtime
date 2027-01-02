@@ -108,7 +108,7 @@ libc = "0.2"
 whoami = "2"
 
 [target."cfg(windows)".dev-dependencies]
-junction = "1"
+junction = "2"
 
 [target."cfg(windows)".dependencies]
 nyanpasu-windows-security = { path = "../nyanpasu-windows-security" }
